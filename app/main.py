@@ -17,6 +17,9 @@ from app.errors import PayloadTooLargeError, register_exception_handlers
 from app.github.client import GitHubClient
 from app.graph.graph_store import GraphEdge, GraphEntity, GraphStore
 from app.hybrid_rag import run_hybrid_retrieval
+from app.ingest.schemas import IngestRequest, IngestSummary
+from app.ingest.service import ingest_repository
+from app.ingest.store import RepoStore
 from app.logging_config import configure_logging
 from app.models import (
     DiagnoseRequest,
@@ -37,6 +40,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     store = InvestigationStore(settings.SQLITE_DB_PATH)
     graph_store = GraphStore(settings.DATA_DIR / "graph.db")
     github_client = GitHubClient(token=settings.GITHUB_TOKEN)
+    repo_store = RepoStore(settings.DATA_DIR / "repos.db")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
@@ -170,6 +174,27 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             return {"repository": repo, "commit_sha": commit, "diff": diff_text}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/v1/repos/ingest", response_model=IngestSummary, tags=["repos"])
+    def ingest_repo_endpoint(request: IngestRequest) -> IngestSummary:
+        return ingest_repository(
+            request.repository, request.ref, store=repo_store, token=settings.GITHUB_TOKEN
+        )
+
+    @app.get("/api/v1/repos", tags=["repos"])
+    def list_repos_endpoint() -> dict[str, object]:
+        return {"items": repo_store.list_repos()}
+
+    @app.get("/api/v1/repos/{repo_id}/files", tags=["repos"])
+    def list_repo_files_endpoint(repo_id: int) -> dict[str, object]:
+        repo = repo_store.get_repo(repo_id)
+        if repo is None:
+            raise HTTPException(status_code=404, detail="Repository not found.")
+        return {
+            "repo": repo,
+            "files": repo_store.list_files(repo_id),
+            "skipped": repo_store.list_skipped(repo_id),
+        }
 
     @app.post("/api/v1/graph/entity", tags=["graph"])
     def add_graph_entity_endpoint(entity: GraphEntity) -> dict[str, str]:
