@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from app.errors import BuildSleuthError
+from app.errors import RepoGuideError
 
 
-class IngestError(BuildSleuthError):
+class IngestError(RepoGuideError):
     """Raised when a repository cannot be fetched, validated or unpacked."""
 
     def __init__(

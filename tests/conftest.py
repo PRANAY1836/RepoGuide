@@ -15,13 +15,13 @@ import pytest
 # This must run before any test module imports ``app.main``, which builds a module-level
 # app (and its SQLite files) at import time. Environment variables also override ``.env``,
 # so a developer's real keys are never used by tests.
-_TEST_DATA = Path(tempfile.mkdtemp(prefix="buildsleuth-tests-"))
+_TEST_DATA = Path(tempfile.mkdtemp(prefix="repoguide-tests-"))
 atexit.register(shutil.rmtree, _TEST_DATA, ignore_errors=True)
 os.environ.update(
     {
         "APP_ENV": "test",
         "DATA_DIR": str(_TEST_DATA),
-        "SQLITE_DB_PATH": str(_TEST_DATA / "buildsleuth.db"),
+        "SQLITE_DB_PATH": str(_TEST_DATA / "repoguide.db"),
         "GEMINI_API_KEY": "",
         "GITHUB_TOKEN": "",
         "INGEST_API_KEY": "",

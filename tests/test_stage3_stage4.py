@@ -39,7 +39,7 @@ def test_retrieval_inspector_exposes_dense_bm25_rrf_and_rerank(tmp_path: Path) -
             "log_text": sample_log,
             "query": "Why did test_login_token fail in test_auth.py?",
             "diff": "--- a/app/auth.py\n+++ b/app/auth.py\n@@ -10,1 +10,1 @@\n-return 200\n+return 401",
-            "repository": "PRANAY1836/BuildSleuth",
+            "repository": "PRANAY1836/RepoGuide",
             "top_k": 4,
             "rrf_k": 60,
             "enable_reranker": True,

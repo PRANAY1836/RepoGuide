@@ -20,7 +20,7 @@ export default function App() {
   // Form state for new investigation
   const [logInput, setLogInput] = useState("ModuleNotFoundError: No module named 'pandas'\nE   assert 1 == 2");
   const [questionInput, setQuestionInput] = useState("Why did this build fail and how do I fix it?");
-  const [repoInput, setRepoInput] = useState("PRANAY1836/BuildSleuth");
+  const [repoInput, setRepoInput] = useState("PRANAY1836/RepoGuide");
 
   useEffect(() => {
     fetch('/api/v1/status')
@@ -70,7 +70,7 @@ export default function App() {
           <div className="p-6 border-b border-slate-800 flex items-center space-x-3">
             <ShieldAlert className="h-8 w-8 text-cyan-400" />
             <div>
-              <h1 className="font-bold text-lg tracking-tight text-white">BuildSleuth</h1>
+              <h1 className="font-bold text-lg tracking-tight text-white">RepoGuide</h1>
               <p className="text-xs text-slate-400">CI Failure Intelligence</p>
             </div>
           </div>

@@ -1,4 +1,4 @@
-"""Centralized, validated configuration management for BuildSleuth."""
+"""Centralized, validated configuration management for RepoGuide."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     )
 
     APP_ENV: Literal["development", "test", "production"] = "development"
-    APP_NAME: str = "BuildSleuth API"
+    APP_NAME: str = "RepoGuide API"
     APP_VERSION: str = "0.2.0"
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     INGEST_MAX_SNAPSHOTS: int = Field(default=50, ge=1, le=10000)
 
     DATA_DIR: Path = Path("./data")
-    SQLITE_DB_PATH: Path = Path("./data/buildsleuth.db")
+    SQLITE_DB_PATH: Path = Path("./data/repoguide.db")
 
     ENABLE_DENSE_RETRIEVAL: bool = True
     ENABLE_RERANKER: bool = True

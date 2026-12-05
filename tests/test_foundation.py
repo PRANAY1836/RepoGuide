@@ -25,7 +25,7 @@ def get_test_client(tmp_path: Path, max_upload_bytes: int = 1024 * 1024) -> Test
         APP_ENV="test",
         MAX_UPLOAD_BYTES=max_upload_bytes,
         DATA_DIR=tmp_path,
-        SQLITE_DB_PATH=tmp_path / "test_buildsleuth.db",
+        SQLITE_DB_PATH=tmp_path / "test_repoguide.db",
         GEMINI_API_KEY="AIzaSyDUMMY_SECRET_DO_NOT_EXPOSE_123456789",
         GITHUB_TOKEN="ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890",
     )
@@ -52,7 +52,7 @@ def test_secret_redaction_and_line_citations_in_diagnosis(tmp_path: Path) -> Non
     )
     resp = client.post(
         "/api/v1/diagnose",
-        json={"repository": "PRANAY1836/BuildSleuth", "log_text": raw_log},
+        json={"repository": "PRANAY1836/RepoGuide", "log_text": raw_log},
     )
     assert resp.status_code == 200
     data = resp.json()

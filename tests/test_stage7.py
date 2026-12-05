@@ -23,8 +23,8 @@ def test_github_client_ssrf_protection() -> None:
     client = GitHubClient()
     
     # Valid formats
-    assert client.validate_repository_url("PRANAY1836/BuildSleuth") == "PRANAY1836/BuildSleuth"
-    assert client.validate_repository_url("https://github.com/PRANAY1836/BuildSleuth") == "PRANAY1836/BuildSleuth"
+    assert client.validate_repository_url("PRANAY1836/RepoGuide") == "PRANAY1836/RepoGuide"
+    assert client.validate_repository_url("https://github.com/PRANAY1836/RepoGuide") == "PRANAY1836/RepoGuide"
 
     # Invalid / malicious hosts should raise ValueError
     import pytest

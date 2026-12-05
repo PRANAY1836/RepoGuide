@@ -36,7 +36,7 @@ def test_graph_store_multi_hop_traversal(tmp_path: Path) -> None:
     store = GraphStore(tmp_path / "graph.db")
 
     # Add entities: Repo -> File -> Dependency
-    store.add_entity(GraphEntity(id="repo_1", entity_type="Repository", name="BuildSleuth"))
+    store.add_entity(GraphEntity(id="repo_1", entity_type="Repository", name="RepoGuide"))
     store.add_entity(GraphEntity(id="file_1", entity_type="File", name="app/main.py"))
     store.add_entity(GraphEntity(id="dep_1", entity_type="Dependency", name="fastapi"))
 

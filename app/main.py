@@ -1,4 +1,4 @@
-"""FastAPI application entrypoint for BuildSleuth."""
+"""FastAPI application entrypoint for RepoGuide."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -15,7 +15,7 @@ from app.agent.workflow import run_agentic_investigation
 from app.config import Settings, get_settings
 from app.diagnosis import diagnose_full
 from app.errors import (
-    BuildSleuthError,
+    RepoGuideError,
     PayloadTooLargeError,
     register_exception_handlers,
 )
@@ -40,7 +40,7 @@ from app.storage import InvestigationStore
 
 
 def create_app(settings_override: Settings | None = None) -> FastAPI:
-    """Create and configure the BuildSleuth FastAPI application."""
+    """Create and configure the RepoGuide FastAPI application."""
     settings = settings_override or get_settings()
     if settings.APP_ENV == "production" and not settings.INGEST_API_KEY.strip():
         raise RuntimeError(
@@ -67,6 +67,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         supplied = request.headers.get("X-API-Key", "")
         if not hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")):
             raise HTTPException(status_code=401, detail="Missing or invalid X-API-Key.")
+
+    repo_access = [Depends(require_repo_access)]
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
@@ -123,7 +125,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:
-        return HealthResponse(status="ok", service="buildsleuth", version=app.version)
+        return HealthResponse(status="ok", service="repoguide", version=app.version)
 
     @app.get("/ready", response_model=ReadinessResponse, tags=["system"])
     def readiness_check() -> ReadinessResponse:
@@ -193,14 +195,12 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             "retrieved_chunks": [c.model_dump() for c in state.retrieved_chunks],
         }
 
-    repo_access = [Depends(require_repo_access)]
-
     @app.get("/api/v1/github/diff", tags=["github"], dependencies=repo_access)
     def get_github_diff(repo: str, commit: str, http_request: Request) -> dict[str, str]:
         client_host = http_request.client.host if http_request.client else "unknown"
         allowed, _remaining = ingest_limiter.check_rate_limit(f"diff:{client_host}")
         if not allowed:
-            raise BuildSleuthError(
+            raise RepoGuideError(
                 f"Diff rate limit of {settings.INGEST_RATE_LIMIT} per 15 minutes exceeded.",
                 code="DIFF_RATE_LIMITED",
                 status_code=429,
@@ -255,22 +255,26 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Repository not found.")
         return {"status": "deleted", "repo_id": repo_id}
 
-    @app.post("/api/v1/graph/entity", tags=["graph"])
+    @app.post("/api/v1/graph/entity", tags=["graph"], dependencies=repo_access)
     def add_graph_entity_endpoint(entity: GraphEntity) -> dict[str, str]:
         graph_store.add_entity(entity)
         return {"status": "success", "entity_id": entity.id}
 
-    @app.post("/api/v1/graph/edge", tags=["graph"])
+    @app.post("/api/v1/graph/edge", tags=["graph"], dependencies=repo_access)
     def add_graph_edge_endpoint(edge: GraphEdge) -> dict[str, str]:
         graph_store.add_edge(edge)
         return {"status": "success"}
 
-    @app.get("/api/v1/graph/traverse/{entity_id}", tags=["graph"])
-    def traverse_graph_endpoint(entity_id: str, max_hops: int = 2) -> dict[str, object]:
+    @app.get(
+        "/api/v1/graph/traverse/{entity_id}", tags=["graph"], dependencies=repo_access
+    )
+    def traverse_graph_endpoint(
+        entity_id: str, max_hops: int = Query(2, ge=1, le=5)
+    ) -> dict[str, object]:
         traversal = graph_store.multi_hop_query(entity_id, max_hops=max_hops)
         return {"start_entity_id": entity_id, "max_hops": max_hops, "traversal": traversal}
 
-    @app.get("/api/v1/investigations", tags=["history"])
+    @app.get("/api/v1/investigations", tags=["history"], dependencies=repo_access)
     def list_investigations(limit: int = 20) -> dict[str, object]:
         return {"items": store.list_investigations(limit=min(limit, 100))}
 
@@ -278,6 +282,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         "/api/v1/investigations/{investigation_id}",
         response_model=DiagnoseResponse,
         tags=["history"],
+        dependencies=repo_access,
     )
     def get_investigation(investigation_id: str) -> DiagnoseResponse:
         found = store.get_investigation(investigation_id)

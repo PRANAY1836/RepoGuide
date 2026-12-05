@@ -1,4 +1,4 @@
-"""Pydantic request and response schemas for BuildSleuth."""
+"""Pydantic request and response schemas for RepoGuide."""
 
 from __future__ import annotations
 
@@ -188,7 +188,7 @@ class DiagnoseResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
-    service: str = "buildsleuth"
+    service: str = "repoguide"
     version: str = "0.2.0"
 
 

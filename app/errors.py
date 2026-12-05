@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 logger = logging.getLogger(__name__)
 
 
-class BuildSleuthError(Exception):
+class RepoGuideError(Exception):
     """Base application exception with HTTP status code and machine-readable code."""
 
     def __init__(
@@ -28,7 +28,7 @@ class BuildSleuthError(Exception):
         self.details = details or {}
 
 
-class PayloadTooLargeError(BuildSleuthError):
+class PayloadTooLargeError(RepoGuideError):
     """Raised when uploaded file or pasted log exceeds MAX_UPLOAD_BYTES."""
 
     def __init__(self, max_bytes: int, actual_bytes: int | None = None) -> None:
@@ -43,10 +43,10 @@ class PayloadTooLargeError(BuildSleuthError):
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach structured JSON exception handlers to the FastAPI instance."""
 
-    @app.exception_handler(BuildSleuthError)
-    async def handle_buildsleuth_error(request: Request, exc: BuildSleuthError) -> JSONResponse:
+    @app.exception_handler(RepoGuideError)
+    async def handle_repoguide_error(request: Request, exc: RepoGuideError) -> JSONResponse:
         request_id = getattr(request.state, "request_id", "unknown")
-        logger.warning("BuildSleuthError [%s] on %s: %s", exc.code, request.url.path, exc.message)
+        logger.warning("RepoGuideError [%s] on %s: %s", exc.code, request.url.path, exc.message)
         return JSONResponse(
             status_code=exc.status_code,
             content=jsonable_encoder(

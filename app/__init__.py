@@ -1,1 +1,1 @@
-# BuildSleuth application package
+# RepoGuide application package

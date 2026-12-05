@@ -1,4 +1,4 @@
-﻿"""BuildSleuth Streamlit Community Cloud Interface — Stage S5 Verified Implementation."""
+﻿"""RepoGuide Streamlit Community Cloud Interface — Stage S5 Verified Implementation."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from app.security.rate_limiter import SQLiteRateLimiter
 from app.storage import InvestigationStore
 
 st.set_page_config(
-    page_title="BuildSleuth — CI Failure Intelligence",
+    page_title="RepoGuide — CI Failure Intelligence",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -47,7 +47,7 @@ st.markdown(
 
 settings = get_settings()
 graph_store = GraphStore(settings.DATA_DIR / "graph.db")
-investigation_store = InvestigationStore(settings.DATA_DIR / "buildsleuth.db")
+investigation_store = InvestigationStore(settings.SQLITE_DB_PATH)
 rate_limiter = SQLiteRateLimiter(
     settings.DATA_DIR / "rate_limits.db", max_requests=15, window_seconds=900
 )
@@ -55,7 +55,7 @@ rate_limiter = SQLiteRateLimiter(
 if "investigation_history" not in st.session_state:
     st.session_state["investigation_history"] = []
 
-st.sidebar.title("BuildSleuth")
+st.sidebar.title("RepoGuide")
 st.sidebar.caption("Evidence-Grounded CI Intelligence")
 
 nav_mode = st.sidebar.radio(
@@ -81,7 +81,7 @@ st.sidebar.markdown(
 
 
 def render_landing_and_form() -> None:
-    st.title("BuildSleuth: CI Failure Intelligence Platform")
+    st.title("RepoGuide: CI Failure Intelligence Platform")
     st.markdown(
         "Diagnose failed software builds by connecting CI logs, source code, commit changes, "
         "and documentation into an explainable RAG pipeline with verified line citations."
@@ -90,7 +90,7 @@ def render_landing_and_form() -> None:
     if not gemini_ready:
         st.info(
             "ℹ️ **Deterministic Demo Mode Active**: `GEMINI_API_KEY` is not configured. "
-            "BuildSleuth will execute full Hybrid RAG and deterministic root-cause synthesis with verified line citations."
+            "RepoGuide will execute full Hybrid RAG and deterministic root-cause synthesis with verified line citations."
         )
 
     with st.form("investigation_form"):
@@ -98,7 +98,7 @@ def render_landing_and_form() -> None:
         with col1:
             repo_input = st.text_input(
                 "GitHub Repository (optional)",
-                placeholder="owner/repo (e.g. PRANAY1836/BuildSleuth)",
+                placeholder="owner/repo (e.g. PRANAY1836/RepoGuide)",
             )
         with col2:
             use_gemini_toggle = st.checkbox(

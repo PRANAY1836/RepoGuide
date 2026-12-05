@@ -1,4 +1,4 @@
-name: BuildSleuth CI
+name: RepoGuide CI
 
 on:
   push:

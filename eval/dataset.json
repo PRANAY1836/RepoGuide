@@ -1,5 +1,5 @@
 {
-  "dataset_name": "buildsleuth_ci_failures_v1",
+  "dataset_name": "repoguide_ci_failures_v1",
   "total_cases": 10,
   "cases": [
     {

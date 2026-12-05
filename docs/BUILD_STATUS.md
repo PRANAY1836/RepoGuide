@@ -1,4 +1,4 @@
-# BuildSleuth Build Status
+# RepoGuide Build Status
 
 ## Verified Baseline
 - **Test Suite**: 23 tests (20 baseline + 3 Stage S5 readiness tests).
