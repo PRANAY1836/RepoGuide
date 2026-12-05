@@ -22,6 +22,15 @@ from app.errors import (
 from app.github.client import GitHubClient
 from app.graph.graph_store import GraphEdge, GraphEntity, GraphStore
 from app.hybrid_rag import run_hybrid_retrieval
+from app.indexing.embeddings import get_embedding_provider
+from app.indexing.service import (
+    IndexSummary,
+    SearchRequest,
+    SearchResponse,
+    index_repository,
+    search_repository,
+)
+from app.indexing.store import IndexStore
 from app.ingest.errors import IngestError
 from app.ingest.filters import IngestLimits
 from app.ingest.schemas import IngestRequest, IngestSummary
@@ -62,6 +71,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     github_client = GitHubClient(token=settings.GITHUB_TOKEN)
     repo_store = RepoStore(settings.DATA_DIR / "repos.db")
     processing_store = ProcessingStore(settings.DATA_DIR / "repos.db")
+    index_store = IndexStore(settings.DATA_DIR / "repos.db")
     ingest_limiter = SQLiteRateLimiter(
         settings.DATA_DIR / "ingest_limits.db",
         max_requests=settings.INGEST_RATE_LIMIT,
@@ -338,6 +348,39 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         return {
             "repo_id": repo_id, "total": total, "limit": limit, "offset": offset, "items": items
         }
+
+    @app.post(
+        "/api/v1/repos/{repo_id}/index",
+        response_model=IndexSummary,
+        tags=["search"],
+        dependencies=repo_access,
+    )
+    def index_repo_endpoint(repo_id: int) -> IndexSummary:
+        require_repo(repo_id)
+        return index_repository(
+            repo_id,
+            get_embedding_provider(settings),
+            repo_store=repo_store,
+            index_store=index_store,
+        )
+
+    @app.post(
+        "/api/v1/repos/{repo_id}/search",
+        response_model=SearchResponse,
+        tags=["search"],
+        dependencies=repo_access,
+    )
+    def search_repo_endpoint(repo_id: int, request: SearchRequest) -> SearchResponse:
+        require_repo(repo_id)
+        # Lexical search must work with no embedding provider configured at all.
+        provider = None if request.mode == "lexical" else get_embedding_provider(settings)
+        return search_repository(
+            repo_id,
+            **request.model_dump(),
+            repo_store=repo_store,
+            index_store=index_store,
+            provider=provider,
+        )
 
     @app.post("/api/v1/graph/entity", tags=["graph"], dependencies=repo_access)
     def add_graph_entity_endpoint(entity: GraphEntity) -> dict[str, str]:

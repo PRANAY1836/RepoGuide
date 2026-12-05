@@ -45,6 +45,9 @@ class Settings(BaseSettings):
 
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-2.5-flash"
+    # Repository search embeddings (see app/indexing). The model applies to "gemini" only.
+    EMBEDDING_PROVIDER: Literal["gemini", "local"] = "gemini"
+    EMBEDDING_MODEL: str = Field(default="gemini-embedding-001", pattern=r"^[A-Za-z0-9._-]+$")
     GITHUB_TOKEN: str = ""
     NEO4J_URI: str = ""
     NEO4J_USERNAME: str = ""

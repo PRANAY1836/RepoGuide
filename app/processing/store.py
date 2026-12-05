@@ -72,6 +72,18 @@ class ProcessingStore:
             conn.execute("BEGIN IMMEDIATE")
             if conn.execute("SELECT 1 FROM repos WHERE repo_id = ?", (repo_id,)).fetchone() is None:
                 return False
+            # Deleting chunks cascades to their embeddings (see app/indexing). Hold the
+            # vectors aside so unchanged contents are never embedded again.
+            has_embeddings = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'repo_chunk_embeddings'"
+            ).fetchone()
+            if has_embeddings:
+                conn.execute(
+                    "CREATE TEMP TABLE kept AS SELECT embedding_model, dimensions, content_hash, "
+                    "vector_blob, created_at FROM repo_chunk_embeddings WHERE repo_id = ? "
+                    "GROUP BY embedding_model, content_hash",
+                    (repo_id,),
+                )
             conn.execute("DELETE FROM repo_chunks WHERE repo_id = ?", (repo_id,))
             conn.execute("DELETE FROM repo_relationships WHERE repo_id = ?", (repo_id,))
             conn.executemany(
@@ -83,6 +95,16 @@ class ProcessingStore:
                 "(repo_id, source_path, target, relation_type, line_number) VALUES (?, ?, ?, ?, ?)",
                 ((repo_id, *astuple(r)) for r in relationships),
             )
+            if has_embeddings:
+                conn.execute(
+                    "INSERT INTO repo_chunk_embeddings (chunk_id, repo_id, embedding_model, "
+                    "dimensions, content_hash, vector_blob, created_at) "
+                    "SELECT c.chunk_id, c.repo_id, k.embedding_model, k.dimensions, "
+                    "c.content_hash, k.vector_blob, k.created_at "
+                    "FROM repo_chunks c JOIN temp.kept k ON k.content_hash = c.content_hash "
+                    "WHERE c.repo_id = ?",
+                    (repo_id,),
+                )
         return True
 
     def _page(
