@@ -1,9 +1,9 @@
 ﻿# RepoGuide — Project Context & Rules
 
-- **Official Name:** RepoGuide (formerly BuildSleuth; local folder & GitHub slug rename are deferred manual steps).
+- **Official Name:** RepoGuide (formerly BuildSleuth; local folder is renamed; GitHub slug rename is a deferred manual step).
 - **Product Direction:** General-purpose, evidence-grounded GitHub/ZIP repository intelligence platform using RAG + Gemini. CI-failure diagnosis is retained only as a secondary question category, not the main product.
 - **Workflow:** Gemini handles architecture/planning/review; Claude Code implements approved milestones locally; User approves every stage and every Git commit/push.
-- **Repo Root:** `P:\Claude.env\BuildSleuth_Starter\BuildSleuth_Starter` (branch `main`).
+- **Repo Root:** `P:\Claude.env\RepoGuide` (branch `main`).
 - **Completed Milestones (379 tests passing):**
   - Stage 2: Hardened GitHub zipball ingestion (`app/ingest/`).
   - Milestone 0: Secured `GET /api/v1/github/diff` and isolated tests (`tests/conftest.py` blocks live `httpx` and redirects `DATA_DIR` to temp dirs).

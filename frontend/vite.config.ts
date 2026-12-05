@@ -1,15 +1,19 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+// 127.0.0.1, not "localhost": Node may resolve that to ::1, where uvicorn is not listening.
+const backend = 'http://127.0.0.1:8000'
+
 export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    strictPort: true, // the backend's CORS allow-list names this port
     proxy: {
-      '/diagnose': 'http://localhost:8000',
-      '/health': 'http://localhost:8000',
-      '/ready': 'http://localhost:8000',
-      '/api': 'http://localhost:8000',
-    }
-  }
+      '/api': backend,
+      '/health': backend,
+      '/ready': backend,
+      '/diagnose': backend,
+    },
+  },
 })

@@ -49,6 +49,20 @@ Streamlit UI, in a second terminal:
 .venv\Scripts\python.exe -m streamlit run streamlit_app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
 ```
 
+React UI (Node 18+), in a second terminal, as an alternative to Streamlit. It serves
+`http://localhost:5173` and proxies API calls to the backend on `127.0.0.1:8000`:
+
+```powershell
+npm --prefix frontend install
+```
+
+```powershell
+npm --prefix frontend run dev
+```
+
+`npm --prefix frontend run build` type-checks and writes static files to `frontend/dist`.
+That output has no proxy of its own: serve it from the same origin as the API.
+
 Evaluation (temporary database, no network, `data/` untouched):
 
 ```powershell

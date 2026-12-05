@@ -1,0 +1,96 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --surface: 255 255 255;
+    --on-surface: 17 24 39;
+    --surface-panel: 249 250 251;
+    --on-surface-panel: 31 41 55;
+    --surface-card: 255 255 255;
+    --on-surface-card: 17 24 39;
+    --surface-hover: 243 244 246;
+    --on-surface-muted: 107 114 128;
+    --on-surface-subtle: 156 163 175;
+    --outline: 229 231 235;
+    --outline-strong: 209 213 219;
+    --primary: 37 99 235;
+    --primary-hover: 29 78 216;
+    --on-primary: 255 255 255;
+    --primary-tint: 239 246 255;
+    --on-primary-tint: 29 78 216;
+    --primary-border: 191 219 254;
+    --grounded: 236 253 245;
+    --on-grounded: 6 95 70;
+    --grounded-border: 167 243 208;
+    --grounded-dot: 16 185 129;
+    --warning: 255 251 235;
+    --on-warning: 146 64 14;
+    --warning-border: 253 230 138;
+    --error: 254 242 242;
+    --on-error: 153 27 27;
+    --overlay: 17 24 39;
+    --code-surface: 248 250 252;
+    --code-border: 226 232 240;
+    --code-keyword: 29 78 216;
+    --code-string: 4 120 87;
+    --code-comment: 100 116 139;
+    --code-type: 180 83 9;
+  }
+  :root.dark {
+    color-scheme: dark;
+    --surface: 9 9 11;
+    --on-surface: 244 244 245;
+    --surface-panel: 17 17 20;
+    --on-surface-panel: 228 228 231;
+    --surface-card: 24 24 27;
+    --on-surface-card: 244 244 245;
+    --surface-hover: 31 31 36;
+    --on-surface-muted: 161 161 170;
+    --on-surface-subtle: 142 142 152;
+    --outline: 39 39 42;
+    --outline-strong: 63 63 70;
+    --primary: 37 99 235;
+    --primary-hover: 29 78 216;
+    --on-primary: 255 255 255;
+    --primary-tint: 23 32 51;
+    --on-primary-tint: 147 197 253;
+    --primary-border: 30 58 95;
+    --grounded: 6 41 32;
+    --on-grounded: 78 222 163;
+    --grounded-border: 13 74 58;
+    --grounded-dot: 16 185 129;
+    --warning: 42 23 0;
+    --on-warning: 255 185 95;
+    --warning-border: 92 52 0;
+    --error: 59 10 14;
+    --on-error: 255 179 173;
+    --overlay: 9 9 11;
+    --code-surface: 9 9 11;
+    --code-border: 39 39 42;
+    --code-keyword: 147 197 253;
+    --code-string: 110 231 183;
+    --code-comment: 113 113 122;
+    --code-type: 252 211 77;
+  }
+  html, body, #root { height: 100%; }
+  *:focus-visible { outline: 2px solid rgb(var(--primary)); outline-offset: 1px; }
+  ::selection { background: rgb(var(--primary-tint)); color: rgb(var(--on-primary-tint)); }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-sm border px-gutter-md py-1.5 font-label text-label-md transition-colors duration-state-change ease-state-change disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary { @apply btn border-primary bg-primary text-on-primary hover:enabled:border-primary-hover hover:enabled:bg-primary-hover; }
+  .btn-secondary { @apply btn border-outline bg-surface-card text-on-surface-panel hover:enabled:bg-surface-hover; }
+  .field {
+    @apply w-full rounded-sm border border-outline bg-surface px-gutter-md py-gutter-sm text-on-surface placeholder:text-on-surface-subtle focus:border-primary;
+  }
+  .card { @apply rounded-md border border-outline bg-surface-card; }
+  .chip { @apply inline-flex items-center gap-1 rounded-xs border px-1.5 py-0.5; }
+  .chip-neutral { @apply chip border-outline bg-surface-panel text-on-surface-muted; }
+  .chip-primary { @apply chip border-primary-border bg-primary-tint text-on-primary-tint; }
+}
