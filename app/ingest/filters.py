@@ -26,7 +26,7 @@ SKIP_DIRS: frozenset[str] = frozenset(
     {
         ".git", ".hg", ".svn", ".idea", ".vscode", ".venv", "venv",
         "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
-        ".tox", ".next", ".nuxt", ".gradle", "bower_components", "site-packages",
+        ".tox", ".next", ".nuxt", ".gradle", "bower_components", "site-packages", "__macosx",
     }
 )
 
@@ -77,14 +77,41 @@ LANGUAGE_BY_FILENAME: dict[str, str] = {
 _SNIFF_BYTES = 8192
 
 
-def normalize_archive_path(raw: str) -> str | None:
-    """Drop the archive's top-level folder and return a safe POSIX path, or None if unsafe."""
+def normalize_archive_path(raw: str, strip_top: bool = True) -> str | None:
+    """Return a safe POSIX path, or None if unsafe.
+
+    ``strip_top`` drops the first folder (GitHub zipballs wrap everything in
+    "<owner>-<repo>-<sha>/"); a name with nothing under that folder is then unsafe.
+    """
     if not raw or "\\" in raw or raw.startswith("/"):
         return None
-    parts = raw.split("/")[1:]  # GitHub zipballs wrap everything in "<owner>-<repo>-<sha>/"
+    parts = raw.split("/")[1:] if strip_top else raw.split("/")
     if not parts or any(p in ("", ".", "..") for p in parts):
         return None
     return "/".join(parts)
+
+
+def common_top_folder(names: list[str]) -> str | None:
+    """The single folder wrapping every safe entry of an uploaded archive, if there is one.
+
+    Dependency and build folder names are never treated as wrappers, because stripping
+    them would defeat the exclusion rules.
+    """
+    tops: set[str] = set()
+    for name in names:
+        safe = normalize_archive_path(name, strip_top=False)
+        if safe is None:
+            continue  # rejected later anyway; must not influence the layout decision
+        top, separator, _ = safe.partition("/")
+        if top.lower() == "__macosx":
+            continue  # macOS metadata sits beside the real folder
+        if not separator:
+            return None  # a file directly at the root
+        tops.add(top)
+    if len(tops) != 1:
+        return None
+    top = tops.pop()
+    return None if top.lower() in SKIP_DIRS | ROOT_ONLY_SKIP_DIRS else top
 
 
 def skip_reason_for_path(path: str) -> str | None:

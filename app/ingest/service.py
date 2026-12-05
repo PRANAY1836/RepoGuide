@@ -1,4 +1,4 @@
-"""Repository ingestion: download a pinned snapshot, filter files, persist the result.
+"""Repository ingestion: take a pinned archive, filter files, persist the result.
 
 Repository contents are treated purely as data: nothing is executed, imported or interpreted.
 """
@@ -8,17 +8,21 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import re
 import stat
 import struct
+import tempfile
 import zipfile
 import zlib
 from collections import Counter
 from collections.abc import Callable
+from functools import partial
 from typing import BinaryIO, NamedTuple
 
 from app.ingest.errors import IngestError, storage_failure
 from app.ingest.filters import (
     IngestLimits,
+    common_top_folder,
     count_lines,
     decode_text,
     detect_language,
@@ -27,7 +31,8 @@ from app.ingest.filters import (
 )
 from app.ingest.github_source import fetch_repository, parse_repository
 from app.ingest.schemas import IngestSummary
-from app.ingest.service_types import FetchedRepo, IngestedFile, SkippedFile
+from app.ingest.service_types import FetchedRepo, IngestedFile, RepoMetadata, SkippedFile
+from app.ingest.spool import CHUNK_BYTES, SPOOL_MEMORY_BYTES, spool_chunks
 from app.ingest.store import RepoStore
 
 logger = logging.getLogger(__name__)
@@ -63,8 +68,13 @@ class ExtractionResult(NamedTuple):
     duplicate_entries: int  # extra archive entries sharing an already-seen path (ignored)
 
 
-def extract_files(archive_source: bytes | BinaryIO, limits: IngestLimits) -> ExtractionResult:
-    """Read a GitHub zipball and apply all filters. Nothing is written to disk.
+def extract_files(
+    archive_source: bytes | BinaryIO, limits: IngestLimits, detect_root: bool = False
+) -> ExtractionResult:
+    """Read a repository zip and apply all filters. Nothing is extracted to disk.
+
+    By default every entry's first folder is dropped (GitHub zipball layout). With
+    ``detect_root`` (uploads) it is dropped only if one folder wraps the whole archive.
 
     A single unreadable entry is recorded as skipped (``read_error``) rather than aborting
     the whole ingest. When two entries share a path, the first is kept and the rest counted.
@@ -110,8 +120,12 @@ def extract_files(archive_source: bytes | BinaryIO, limits: IngestLimits) -> Ext
         skipped: list[SkippedFile] = []
         seen: set[str] = set()
         duplicates = 0
+        wrapper = common_top_folder([i.filename for i in entries]) if detect_root else None
         for info in sorted(entries, key=lambda i: i.filename):
-            path = normalize_archive_path(info.filename)
+            strip_top = not detect_root or (
+                wrapper is not None and info.filename.startswith(f"{wrapper}/")
+            )
+            path = normalize_archive_path(info.filename, strip_top)
             record_path = path if path is not None else info.filename
             if record_path in seen:
                 duplicates += 1
@@ -194,10 +208,80 @@ def ingest_repository(
 
     # Identity comes from GitHub's canonical name, so 'Acme/Demo' and 'acme/demo' collapse.
     canonical = parse_repository(fetched.metadata.full_name)
-    repo_id, created = store.save_snapshot(
-        fetched.metadata, fetched.commit_sha, ref, files, skipped, max_snapshots=max_snapshots
+    return _store_snapshot(
+        store, canonical, fetched.metadata, fetched.commit_sha, ref,
+        ExtractionResult(files, skipped, duplicates), max_snapshots,
     )
-    meta = fetched.metadata
+
+
+def _safe_name(value: str) -> str:
+    """Reduce untrusted text to [A-Za-z0-9._-], without leading or trailing dots or dashes."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip(".-")[:100].rstrip(".-")
+
+
+def upload_slug(repo_name: str | None, filename: str | None, digest: str) -> str:
+    """'upload/<name>' from the form field, else the filename, else the content hash."""
+    base = re.split(r"[/\\]", filename or "")[-1]
+    if base.lower().endswith(".zip"):
+        base = base[:-4]
+    name = _safe_name(repo_name or "") or _safe_name(base) or f"upload-{digest[:12]}"
+    return f"upload/{name}"
+
+
+def ingest_upload(
+    source: BinaryIO,
+    filename: str | None,
+    repo_name: str | None,
+    store: RepoStore,
+    limits: IngestLimits | None = None,
+    max_snapshots: int | None = None,
+) -> IngestSummary:
+    """Ingest a user-supplied zip. Its SHA-256 plays the role of the commit identifier."""
+    cfg = limits or IngestLimits()
+    digest = hashlib.sha256()
+    archive = tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY_BYTES)  # noqa: SIM115
+    try:
+        try:
+            chunks = iter(partial(source.read, CHUNK_BYTES), b"")
+            spool_chunks(chunks, archive, cfg.max_zip_bytes, on_chunk=digest.update)
+            archive.seek(0)
+        except OSError as exc:
+            logger.error("Storage failure while spooling upload: %s", exc.__class__.__name__)
+            raise storage_failure() from exc
+        try:
+            extracted = extract_files(archive, cfg, detect_root=True)
+        except IngestError as exc:
+            if exc.code != "INVALID_ARCHIVE":
+                raise
+            raise IngestError(
+                "Uploaded file is not a valid zip archive.",
+                code="INVALID_ARCHIVE",
+                status_code=400,
+            ) from exc
+    finally:
+        archive.close()
+
+    sha = digest.hexdigest()
+    slug = upload_slug(repo_name, filename, sha)
+    return _store_snapshot(
+        store, slug, RepoMetadata(full_name=slug), sha, None, extracted, max_snapshots
+    )
+
+
+def _store_snapshot(
+    store: RepoStore,
+    repository: str,
+    meta: RepoMetadata,
+    commit_sha: str,
+    ref: str | None,
+    extracted: ExtractionResult,
+    max_snapshots: int | None,
+) -> IngestSummary:
+    """Persist one snapshot (quota enforced atomically by the store) and describe it."""
+    files, skipped, duplicates = extracted
+    repo_id, created = store.save_snapshot(
+        meta, commit_sha, ref, files, skipped, max_snapshots=max_snapshots
+    )
     reasons = Counter(s.reason for s in skipped)
     warnings: list[str] = []
     if reasons.get("read_error"):
@@ -213,9 +297,9 @@ def ingest_repository(
         )
     return IngestSummary(
         repo_id=repo_id,
-        repository=canonical,
+        repository=repository,
         github_repo_id=meta.github_id,
-        commit_sha=fetched.commit_sha,
+        commit_sha=commit_sha,
         ref=ref,
         created=created,
         default_branch=meta.default_branch,

@@ -16,9 +16,11 @@ class IngestRequest(BaseModel):
 
 class IngestSummary(BaseModel):
     repo_id: int
-    repository: str = Field(description="Canonical 'Owner/Repo' as reported by GitHub.")
+    repository: str = Field(
+        description="Canonical 'Owner/Repo' from GitHub, or 'upload/<name>' for a zip upload."
+    )
     github_repo_id: int | None = None
-    commit_sha: str
+    commit_sha: str = Field(description="Git commit SHA, or the zip's SHA-256 for an upload.")
     ref: str | None = None
     created: bool = Field(description="False when an existing snapshot was refreshed.")
     default_branch: str | None = None

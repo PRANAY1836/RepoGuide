@@ -7,7 +7,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -23,9 +23,15 @@ from app.github.client import GitHubClient
 from app.graph.graph_store import GraphEdge, GraphEntity, GraphStore
 from app.hybrid_rag import run_hybrid_retrieval
 from app.ingest.errors import IngestError
+from app.ingest.filters import IngestLimits
 from app.ingest.schemas import IngestRequest, IngestSummary
-from app.ingest.service import ingest_repository
+from app.ingest.service import ingest_repository, ingest_upload
 from app.ingest.store import RepoStore
+from app.ingest.upload_guard import (
+    MULTIPART_OVERHEAD_BYTES,
+    UPLOAD_PATH,
+    UploadGuardMiddleware,
+)
 from app.logging_config import configure_logging
 from app.models import (
     DiagnoseRequest,
@@ -59,13 +65,17 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         window_seconds=900,
     )
 
-    def require_repo_access(request: Request) -> None:
-        """Require ``X-API-Key`` on repository endpoints when INGEST_API_KEY is configured."""
+    upload_limits = IngestLimits()
+
+    def key_is_valid(supplied: str) -> bool:
         expected = settings.INGEST_API_KEY.strip()
         if not expected:
-            return
-        supplied = request.headers.get("X-API-Key", "")
-        if not hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")):
+            return True
+        return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+
+    def require_repo_access(request: Request) -> None:
+        """Require ``X-API-Key`` on repository endpoints when INGEST_API_KEY is configured."""
+        if not key_is_valid(request.headers.get("X-API-Key", "")):
             raise HTTPException(status_code=401, detail="Missing or invalid X-API-Key.")
 
     repo_access = [Depends(require_repo_access)]
@@ -82,6 +92,14 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    # Added first so it is innermost: its rejections still get CORS and security headers.
+    app.add_middleware(
+        UploadGuardMiddleware,
+        max_body_bytes=upload_limits.max_zip_bytes + MULTIPART_OVERHEAD_BYTES,
+        authorized=key_is_valid,
+        within_rate_limit=lambda host: ingest_limiter.check_rate_limit(f"ingest:{host}")[0],
+    )
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins_list,
@@ -96,7 +114,9 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         request.state.request_id = request_id
 
         content_length = request.headers.get("content-length")
-        if content_length and content_length.isdigit():
+        # Archive uploads have their own, larger cap (see UploadGuardMiddleware).
+        is_upload = request.url.path.endswith(UPLOAD_PATH)
+        if not is_upload and content_length and content_length.isdigit():
             actual_bytes = int(content_length)
             if actual_bytes > settings.MAX_UPLOAD_BYTES:
                 return JSONResponse(
@@ -231,6 +251,21 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             request.ref,
             store=repo_store,
             token=settings.GITHUB_TOKEN,
+            max_snapshots=settings.INGEST_MAX_SNAPSHOTS,
+        )
+
+    # Rate limiting for this route happens in UploadGuardMiddleware, before the body is read.
+    @app.post(UPLOAD_PATH, response_model=IngestSummary, tags=["repos"], dependencies=repo_access)
+    def upload_repo_endpoint(
+        file: UploadFile = File(...),
+        repo_name: str | None = Form(default=None, max_length=200),
+    ) -> IngestSummary:
+        return ingest_upload(
+            file.file,
+            file.filename,
+            repo_name,
+            store=repo_store,
+            limits=upload_limits,
             max_snapshots=settings.INGEST_MAX_SNAPSHOTS,
         )
 

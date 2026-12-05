@@ -18,6 +18,7 @@ from app.github.client import GitHubClient
 from app.ingest.errors import IngestError, storage_failure
 from app.ingest.filters import IngestLimits
 from app.ingest.service_types import FetchedRepo, RepoMetadata
+from app.ingest.spool import SPOOL_MEMORY_BYTES, archive_too_large, spool_chunks
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,6 @@ API_BASE = "https://api.github.com"
 SLUG_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
 REF_RE = re.compile(r"^[A-Za-z0-9._/\-]{1,200}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-SPOOL_MEMORY_BYTES = 8 * 1024 * 1024  # larger archives spill to a temp file on disk
 MAX_DESCRIPTION_CHARS = 500
 
 
@@ -195,7 +195,6 @@ def fetch_repository(
                 status_code=502,
             )
 
-        written = 0
         with http.stream(
             "GET",
             f"{API_BASE}/repos/{slug}/zipball/{commit_sha}",
@@ -204,12 +203,8 @@ def fetch_repository(
             _raise_for_status(resp, slug)
             declared = resp.headers.get("content-length")
             if declared and declared.isdigit() and int(declared) > limits.max_zip_bytes:
-                raise _too_large(limits)
-            for chunk in resp.iter_bytes():
-                written += len(chunk)
-                if written > limits.max_zip_bytes:
-                    raise _too_large(limits)
-                archive.write(chunk)
+                raise archive_too_large(limits.max_zip_bytes)
+            spool_chunks(resp.iter_bytes(), archive, limits.max_zip_bytes)
         archive.seek(0)
         return FetchedRepo(commit_sha=commit_sha, metadata=metadata, archive=archive)
     except httpx.TimeoutException as exc:
@@ -238,11 +233,3 @@ def fetch_repository(
     finally:
         if owns_client:
             http.close()
-
-
-def _too_large(limits: IngestLimits) -> IngestError:
-    return IngestError(
-        f"Repository archive exceeds the {limits.max_zip_bytes} byte limit.",
-        code="REPOSITORY_TOO_LARGE",
-        status_code=413,
-    )
