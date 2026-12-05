@@ -256,10 +256,12 @@ def sidebar() -> tuple[RepoGuideClient, dict[str, Any] | None]:
         else:
             st.caption("Backend URL (locked by the server)")
             st.code(url, language=None)
-        api_key = st.text_input("API Key", type="password")
-        client = RepoGuideClient(url, api_key)
+        client = RepoGuideClient(url, "")
         try:
             health = client.health()
+            # Shown only when the backend asks for a key, so local use has no such box.
+            if client.auth_required():
+                client = RepoGuideClient(url, st.text_input("API Key", type="password"))
             st.badge(f"Backend online · v{esc(health.get('version', '?'))}", color="green")
         except RepoGuideClientError as error:
             st.badge("Backend unreachable", color="red")

@@ -65,9 +65,9 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> FakeProvider:
     return fake
 
 
-def server(tmp_path: Path, embedding: str = "local") -> TestClient:
+def server(tmp_path: Path, embedding: str = "local", key: str = KEY) -> TestClient:
     settings = Settings(
-        APP_ENV="test", INGEST_API_KEY=KEY, DATA_DIR=tmp_path,
+        APP_ENV="test", INGEST_API_KEY=key, DATA_DIR=tmp_path,
         SQLITE_DB_PATH=tmp_path / "app.db", EMBEDDING_PROVIDER=embedding,  # type: ignore[arg-type]
         GEMINI_API_KEY="",
     )
@@ -254,6 +254,18 @@ def run_ui(monkeypatch: pytest.MonkeyPatch, api: TestClient) -> AppTest:
 
 def button(ui: AppTest, label: str):  # type: ignore[no-untyped-def]
     return next(b for b in ui.button if b.label.replace("\\", "") == label)
+
+
+def test_ui_has_no_key_box_when_the_backend_needs_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api = server(tmp_path, key="")
+    monkeypatch.setattr(
+        ui_client, "RepoGuideClient", lambda url, key: RepoGuideClient(url, key, client=api)
+    )
+    ui = AppTest.from_file(str(APP_FILE), default_timeout=30).run()
+    assert not ui.exception and not ui.error
+    assert "API Key" not in [t.label for t in ui.sidebar.text_input]
 
 
 def test_ui_chat_learning_and_suggested_question(

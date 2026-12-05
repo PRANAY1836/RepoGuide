@@ -4,7 +4,7 @@
 - **Product Direction:** General-purpose, evidence-grounded GitHub/ZIP repository intelligence platform using RAG + Gemini. CI-failure diagnosis is retained only as a secondary question category, not the main product.
 - **Workflow:** Gemini handles architecture/planning/review; Claude Code implements approved milestones locally; User approves every stage and every Git commit/push.
 - **Repo Root:** `P:\Claude.env\BuildSleuth_Starter\BuildSleuth_Starter` (branch `main`).
-- **Completed Milestones (378 tests passing):**
+- **Completed Milestones (379 tests passing):**
   - Stage 2: Hardened GitHub zipball ingestion (`app/ingest/`).
   - Milestone 0: Secured `GET /api/v1/github/diff` and isolated tests (`tests/conftest.py` blocks live `httpx` and redirects `DATA_DIR` to temp dirs).
   - Milestone 1A: Rebranded codebase/docs/UI/Docker to RepoGuide; secured `/api/v1/graph/*` & `/api/v1/investigations*`; bounded `max_hops` (1–5); hardened `Dockerfile` (`APP_ENV=production`, UID 10001).

@@ -98,7 +98,8 @@ Read from the environment of the Streamlit process (not from `.env` or `secrets.
 - `REPOGUIDE_LOCK_API_URL=true` or `APP_ENV=production`: the address is shown read-only, so
   visitors cannot make the UI server send requests elsewhere. Set one of these when hosting.
 
-The UI has no login of its own. Anyone who can open it can try an API key.
+The UI has no login of its own. The sidebar shows an API Key box only when the backend has
+`INGEST_API_KEY` set, and anyone who can open the UI can try a key there.
 
 ## ZIP safety
 

@@ -70,6 +70,14 @@ class RepoGuideClient:
     def health(self) -> dict[str, Any]:
         return self._request("GET", "/health", timeout=httpx.Timeout(5.0))
 
+    def auth_required(self) -> bool:
+        """Whether the backend has an API key configured. Assumes so if it does not say."""
+        status = self._request("GET", "/api/v1/status", timeout=httpx.Timeout(5.0))
+        integrations = status.get("integrations")
+        if not isinstance(integrations, dict):
+            return True
+        return bool(integrations.get("ingest_auth_required", True))
+
     def list_repos(self) -> list[dict[str, Any]]:
         return self._request("GET", "/api/v1/repos")["items"]
 

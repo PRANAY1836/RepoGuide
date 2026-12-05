@@ -12,7 +12,7 @@
 - Offline evaluation harness (`eval/repo_eval.py`).
 
 ## Verified
-- 378 tests passing, 1 warning (Starlette's `httpx` test client deprecation), with and without
+- 379 tests passing, 1 warning (Starlette's `httpx` test client deprecation), with and without
   a dead network proxy.
 - Offline evaluation, `LocalEmbeddingProvider` (not semantic), 15 questions:
 
