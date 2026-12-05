@@ -1,0 +1,17 @@
+[
+  {"id": "overview-1", "category": "overview", "question": "What is this project and what does it do?", "file_paths": ["README.md", "docs/architecture.md"], "symbols": []},
+  {"id": "overview-2", "category": "overview", "question": "How is the codebase laid out into directories?", "file_paths": ["README.md"], "symbols": []},
+  {"id": "symbol-1", "category": "symbol", "question": "Where is verify_password implemented?", "file_paths": ["backend/passwords.py"], "symbols": ["verify_password"]},
+  {"id": "symbol-2", "category": "symbol", "question": "What does the issue_token function return?", "file_paths": ["backend/tokens.py"], "symbols": ["issue_token"]},
+  {"id": "identifier-1", "category": "identifier", "question": "ERR_ACCOUNT_LOCKED", "file_paths": ["backend/errors.py"], "symbols": ["AccountLockedError"]},
+  {"id": "identifier-2", "category": "identifier", "question": "\"Request failed with status\"", "file_paths": ["frontend/src/api/http.ts"], "symbols": ["postJson"]},
+  {"id": "identifier-3", "category": "identifier", "question": "ACME_DB_PATH", "file_paths": ["backend/database.py"], "symbols": ["connect"]},
+  {"id": "flow-1", "category": "flow", "question": "Explain login from frontend to database", "file_paths": ["frontend/src/components/LoginForm.tsx", "frontend/src/api/authClient.ts", "backend/routes.py", "backend/auth_service.py", "backend/user_store.py", "backend/database.py"], "symbols": ["LoginForm", "login", "post_login", "authenticate", "find_by_email", "connect"]},
+  {"id": "flow-2", "category": "flow", "question": "What happens from the API route to the password check?", "file_paths": ["backend/routes.py", "backend/auth_service.py", "backend/passwords.py"], "symbols": ["post_login", "authenticate", "verify_password"]},
+  {"id": "flow-3", "category": "flow", "question": "How does the token get from the auth service to browser session storage?", "file_paths": ["backend/auth_service.py", "backend/tokens.py", "backend/routes.py", "frontend/src/api/authClient.ts", "frontend/src/components/LoginForm.tsx", "frontend/src/session.ts"], "symbols": ["issue_token", "saveSession"]},
+  {"id": "dependency-1", "category": "dependency", "question": "Which modules depend on user_store?", "file_paths": ["backend/routes.py"], "symbols": ["post_login"]},
+  {"id": "dependency-2", "category": "dependency", "question": "Which modules import backend.database?", "file_paths": ["backend/routes.py", "backend/user_store.py", "backend/reports.py"], "symbols": []},
+  {"id": "dependency-3", "category": "dependency", "question": "What uses the authClient login function?", "file_paths": ["frontend/src/components/LoginForm.tsx"], "symbols": ["LoginForm"]},
+  {"id": "ci-1", "category": "ci", "question": "Why is this test failing?", "file_paths": ["tests/test_auth_service.py", "backend/auth_service.py"], "symbols": ["test_locked_account_is_refused", "authenticate"], "uses_failing_log": true},
+  {"id": "ci-2", "category": "ci", "question": "Which source code should I change to fix the locked account failure?", "file_paths": ["backend/auth_service.py"], "symbols": ["authenticate"], "uses_failing_log": true}
+]

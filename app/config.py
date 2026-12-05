@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     INGEST_API_KEY: str = ""  # when set, ingest/repo endpoints require header X-API-Key
     INGEST_RATE_LIMIT: int = Field(default=10, ge=1, le=1000)  # ingests per client per 15 min
     INGEST_MAX_SNAPSHOTS: int = Field(default=50, ge=1, le=10000)
+    # Shared by process, index, ask and learn: calls per client per 15 minutes.
+    REPO_RATE_LIMIT: int = Field(default=60, ge=1, le=10000)
 
     DATA_DIR: Path = Path("./data")
     SQLITE_DB_PATH: Path = Path("./data/repoguide.db")

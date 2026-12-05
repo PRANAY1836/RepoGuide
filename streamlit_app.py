@@ -12,7 +12,12 @@ from typing import Any
 
 import streamlit as st
 
-from app.ui_client import DEFAULT_BASE_URL, RepoGuideClient, RepoGuideClientError
+from app.ui_client import (
+    DEFAULT_BASE_URL,
+    RepoGuideClient,
+    RepoGuideClientError,
+    locked_api_url,
+)
 
 TAB_CHAT = "Repository Chat & Evidence Explorer"
 TAB_LEARN = "Learning Mode"
@@ -118,6 +123,7 @@ def show_error(error: RepoGuideClientError) -> None:
         "REPOSITORY_NOT_INDEXED": "Run Index, or choose the lexical search mode.",
         "REPOSITORY_NOT_PROCESSED": "Run Process on this repository first.",
         "ANSWER_NOT_CONFIGURED": "Set GEMINI_API_KEY for the backend and restart it.",
+        "REPO_RATE_LIMITED": "Wait a few minutes and try again.",
         "CONNECTION_ERROR": "Is the backend running at the URL in the sidebar?",
     }.get(error.code, hint)
     st.error(f"{esc(error.code)}: {esc(error.message)} {hint}")
@@ -242,9 +248,14 @@ def saved_repositories(client: RepoGuideClient) -> dict[str, Any] | None:
 
 def sidebar() -> tuple[RepoGuideClient, dict[str, Any] | None]:
     with st.sidebar:
-        url = st.text_input(
-            "Backend URL", value=os.environ.get("REPOGUIDE_API_URL") or DEFAULT_BASE_URL
-        )
+        url = locked_api_url(os.environ)
+        if url is None:
+            url = st.text_input(
+                "Backend URL", value=os.environ.get("REPOGUIDE_API_URL") or DEFAULT_BASE_URL
+            )
+        else:
+            st.caption("Backend URL (locked by the server)")
+            st.code(url, language=None)
         api_key = st.text_input("API Key", type="password")
         client = RepoGuideClient(url, api_key)
         try:

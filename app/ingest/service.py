@@ -32,7 +32,12 @@ from app.ingest.filters import (
 from app.ingest.github_source import fetch_repository, parse_repository
 from app.ingest.schemas import IngestSummary
 from app.ingest.service_types import FetchedRepo, IngestedFile, RepoMetadata, SkippedFile
-from app.ingest.spool import CHUNK_BYTES, SPOOL_MEMORY_BYTES, spool_chunks
+from app.ingest.spool import (
+    CHUNK_BYTES,
+    SPOOL_MEMORY_BYTES,
+    declared_entry_count,
+    spool_chunks,
+)
 from app.ingest.store import RepoStore
 
 logger = logging.getLogger(__name__)
@@ -62,6 +67,14 @@ _SUPPORTED_COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 _TAIL_PROBE_BYTES = 65_557
 
 
+def _too_many_entries(limits: IngestLimits) -> IngestError:
+    return IngestError(
+        f"Repository has more than {limits.max_entries} entries.",
+        code="REPOSITORY_TOO_LARGE",
+        status_code=413,
+    )
+
+
 class ExtractionResult(NamedTuple):
     files: list[IngestedFile]
     skipped: list[SkippedFile]
@@ -87,10 +100,14 @@ def extract_files(
         archive_size = stream.seek(0, io.SEEK_END)
         stream.seek(max(0, archive_size - _TAIL_PROBE_BYTES))
         stream.read()
+        declared = declared_entry_count(stream)
         stream.seek(0)
     except OSError as exc:
         logger.error("Storage failure reading archive: %s", exc.__class__.__name__)
         raise storage_failure() from exc
+    # Refused before ZipFile builds an object for every central directory entry.
+    if declared is not None and declared > limits.max_entries:
+        raise _too_many_entries(limits)
     try:
         archive = zipfile.ZipFile(stream)
     except _MALFORMED_ERRORS as exc:
@@ -104,11 +121,7 @@ def extract_files(
     with archive:
         entries = [i for i in archive.infolist() if not i.is_dir()]
         if len(entries) > limits.max_entries:
-            raise IngestError(
-                f"Repository has more than {limits.max_entries} entries.",
-                code="REPOSITORY_TOO_LARGE",
-                status_code=413,
-            )
+            raise _too_many_entries(limits)
         if sum(i.file_size for i in entries) > limits.max_total_bytes:
             raise IngestError(
                 f"Repository exceeds the {limits.max_total_bytes} byte uncompressed limit.",

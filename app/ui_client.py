@@ -6,6 +6,7 @@ The API key travels only in the ``X-API-Key`` header and is scrubbed from every 
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 import httpx
@@ -18,6 +19,21 @@ _TIMEOUT = httpx.Timeout(300.0, connect=5.0)
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _MAX_HISTORY_TURNS = 10
 _MAX_TURN_CHARS = 8000
+
+
+def locked_api_url(environ: Mapping[str, str]) -> str | None:
+    """The only backend URL the UI may use when locked, or None when users may edit it.
+
+    A hosted UI sends requests from the server, so a free-form URL would let any visitor
+    aim them at internal addresses.
+    """
+    locked = (
+        environ.get("APP_ENV", "").strip().lower() == "production"
+        or environ.get("REPOGUIDE_LOCK_API_URL", "").strip().lower() == "true"
+    )
+    if not locked:
+        return None
+    return environ.get("REPOGUIDE_API_URL", "").strip() or DEFAULT_BASE_URL
 
 
 class RepoGuideClientError(Exception):

@@ -82,6 +82,12 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         window_seconds=900,
     )
 
+    repo_limiter = SQLiteRateLimiter(
+        settings.DATA_DIR / "ingest_limits.db",
+        max_requests=settings.REPO_RATE_LIMIT,
+        window_seconds=900,
+    )
+
     upload_limits = IngestLimits()
 
     def key_is_valid(supplied: str) -> bool:
@@ -96,6 +102,21 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=401, detail="Missing or invalid X-API-Key.")
 
     repo_access = [Depends(require_repo_access)]
+
+    def limit_repo_work(request: Request) -> None:
+        """One allowance per client for the routes that cost CPU time or model quota."""
+        host = request.client.host if request.client else "unknown"
+        allowed, _remaining = repo_limiter.check_rate_limit(f"repo:{host}")
+        if not allowed:
+            raise RepoGuideError(
+                f"Rate limit of {settings.REPO_RATE_LIMIT} repository operations per "
+                "15 minutes exceeded.",
+                code="REPO_RATE_LIMITED",
+                status_code=429,
+            )
+
+    # Order matters: an unauthenticated request is refused before it uses any allowance.
+    limited_repo_access = [*repo_access, Depends(limit_repo_work)]
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
@@ -315,7 +336,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         "/api/v1/repos/{repo_id}/process",
         response_model=ProcessingSummary,
         tags=["processing"],
-        dependencies=repo_access,
+        dependencies=limited_repo_access,
     )
     def process_repo_endpoint(repo_id: int) -> ProcessingSummary:
         require_repo(repo_id)
@@ -357,7 +378,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         "/api/v1/repos/{repo_id}/index",
         response_model=IndexSummary,
         tags=["search"],
-        dependencies=repo_access,
+        dependencies=limited_repo_access,
     )
     def index_repo_endpoint(repo_id: int) -> IndexSummary:
         require_repo(repo_id)
@@ -390,7 +411,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         "/api/v1/repos/{repo_id}/ask",
         response_model=AskResponse,
         tags=["qa"],
-        dependencies=repo_access,
+        dependencies=limited_repo_access,
     )
     def ask_repo_endpoint(repo_id: int, request: AskRequest) -> AskResponse:
         require_repo(repo_id)
@@ -408,7 +429,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         "/api/v1/repos/{repo_id}/learn",
         response_model=LearnResponse,
         tags=["qa"],
-        dependencies=repo_access,
+        dependencies=limited_repo_access,
     )
     def learn_repo_endpoint(repo_id: int) -> LearnResponse:
         require_repo(repo_id)

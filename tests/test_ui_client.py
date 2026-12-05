@@ -18,7 +18,7 @@ from app import main, ui_client
 from app.config import Settings
 from app.qa.llm import AnswerProvider
 from app.qa.models import RawAnswer
-from app.ui_client import RepoGuideClient, RepoGuideClientError
+from app.ui_client import RepoGuideClient, RepoGuideClientError, locked_api_url
 
 KEY = "ui-test-key-5f3a9c"
 APP_FILE = Path(__file__).resolve().parents[1] / "streamlit_app.py"
@@ -191,6 +191,34 @@ def test_index_without_an_embedding_key_is_503(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------- Streamlit UI
+
+
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        ({}, None),
+        ({"REPOGUIDE_API_URL": "http://api:8000"}, None),
+        ({"APP_ENV": "development", "REPOGUIDE_LOCK_API_URL": "false"}, None),
+        ({"APP_ENV": "production", "REPOGUIDE_API_URL": "http://api:8000"}, "http://api:8000"),
+        ({"REPOGUIDE_LOCK_API_URL": "TRUE", "REPOGUIDE_API_URL": "http://api"}, "http://api"),
+        ({"APP_ENV": "production"}, ui_client.DEFAULT_BASE_URL),
+    ],
+)
+def test_locked_api_url(environ: dict[str, str], expected: str | None) -> None:
+    assert locked_api_url(environ) == expected
+
+
+def test_locked_ui_has_no_url_input(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("REPOGUIDE_LOCK_API_URL", "true")
+    monkeypatch.setenv("REPOGUIDE_API_URL", "http://locked.test:8000")
+    api = server(tmp_path)
+    monkeypatch.setattr(
+        ui_client, "RepoGuideClient", lambda url, key: RepoGuideClient(url, key, client=api)
+    )
+    ui = AppTest.from_file(str(APP_FILE), default_timeout=30).run()
+    assert not ui.exception
+    assert "Backend URL" not in [t.label for t in ui.sidebar.text_input]
+    assert "http://locked.test:8000" in [c.value for c in ui.sidebar.code]
 
 
 def test_ui_source_is_safe() -> None:
