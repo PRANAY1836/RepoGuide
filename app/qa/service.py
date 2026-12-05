@@ -1,0 +1,118 @@
+"""Retrieve evidence, ask the model, and verify what it cites."""
+
+from __future__ import annotations
+
+import re
+
+from app.errors import RepoGuideError
+from app.indexing.embeddings import EmbeddingProvider
+from app.indexing.service import search_repository
+from app.indexing.store import IndexStore
+from app.ingest.store import RepoStore
+from app.qa.citations import grounding_status, verify_citations
+from app.qa.llm import AnswerProvider
+from app.qa.models import AskRequest, AskResponse, EvidenceItem
+from app.qa.prompts import build_prompt
+
+MAX_LOG_TERMS = 30
+MAX_LOG_TERM_CHARS = 600
+
+_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_./\\-]{2,99}")
+_FAILURE_LINE = re.compile(r"error|exception|fail|assert|traceback|panic|fatal", re.IGNORECASE)
+# Identifier- or path-like: snake_case, dotted, slashed, camelCase or an *Error name.
+_CODE_LIKE = re.compile(r"[_./\\]|[a-z][A-Z]|(?:Error|Exception)$")
+
+
+def error_log_terms(log: str) -> str:
+    """A short list of identifiers and paths from a log, failure lines first."""
+    lines = log.splitlines()
+    ordered = sorted(lines, key=lambda line: not _FAILURE_LINE.search(line))
+    terms: dict[str, None] = {}
+    length = 0
+    for line in ordered:
+        for found in _TOKEN.findall(line):
+            term = found.replace("\\", "/").strip("./-")
+            if term in terms or not _CODE_LIKE.search(term):
+                continue
+            length += len(term) + 1
+            if len(terms) >= MAX_LOG_TERMS or length > MAX_LOG_TERM_CHARS:
+                return " ".join(terms)
+            terms[term] = None
+    return " ".join(terms)
+
+
+def ask_repository(
+    repo_id: int,
+    request: AskRequest,
+    *,
+    repo_store: RepoStore,
+    index_store: IndexStore,
+    answer_provider: AnswerProvider,
+    embedding_provider: EmbeddingProvider | None = None,
+) -> AskResponse:
+    """Answer from one repository's retrieved chunks. No evidence means no model call."""
+    repo = repo_store.get_repo(repo_id)
+    if repo is None:
+        raise RepoGuideError("Repository not found.", code="REPOSITORY_NOT_FOUND", status_code=404)
+    commit_sha = str(repo["commit_sha"])
+
+    query = request.question
+    if request.error_log:
+        query = f"{query} {error_log_terms(request.error_log)}".strip()
+    hits = search_repository(
+        repo_id,
+        query,
+        top_k=request.top_k,
+        mode=request.search_mode,
+        language=request.language,
+        file_path_prefix=request.file_path_prefix,
+        repo_store=repo_store,
+        index_store=index_store,
+        provider=embedding_provider,
+    ).hits
+
+    def respond(
+        answer: str,
+        gaps: list[str],
+        model_name: str,
+        citations: list | None = None,
+        dropped: int = 0,
+    ) -> AskResponse:
+        citations = citations or []
+        return AskResponse(
+            repo_id=repo_id,
+            commit_sha=commit_sha,
+            question=request.question,
+            answer=answer,
+            verified_citations=citations,
+            dropped_citations_count=dropped,
+            retrieved_evidence=[EvidenceItem.model_validate(h.model_dump()) for h in hits],
+            gaps_and_uncertainty=gaps,
+            grounding_status=grounding_status(len(hits), len(citations), dropped, gaps),
+            model_name=model_name,
+            search_mode=request.search_mode,
+        )
+
+    prompt = build_prompt(request, hits)
+    if not prompt.shown:
+        return respond(
+            "No matching code or documentation was found, so this question cannot be answered "
+            "from the repository.",
+            ["Retrieval returned no usable evidence. Try other terms or remove filters."],
+            answer_provider.model_name,
+        )
+
+    raw = answer_provider.generate_answer(prompt.system, prompt.user)
+    verified, dropped = verify_citations(
+        raw.citations, prompt.shown, repo_id=repo_id, commit_sha=commit_sha
+    )
+    gaps = list(raw.gaps_and_uncertainty)
+    if prompt.omitted:
+        gaps.append(f"{prompt.omitted} retrieved chunk(s) did not fit in the prompt.")
+    if prompt.truncated:
+        gaps.append(f"{prompt.truncated} retrieved chunk(s) were truncated to fit the prompt.")
+    if not verified:
+        gaps.append("No citation could be verified; treat the answer as unsupported.")
+    return respond(
+        raw.answer, gaps, raw.model_version or answer_provider.model_name, verified, dropped
+    )
