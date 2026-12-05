@@ -41,6 +41,8 @@ from app.models import (
     RetrievalInspectRequest,
     RetrievalInspectResponse,
 )
+from app.processing.service import ProcessingSummary, process_repository
+from app.processing.store import ProcessingStore
 from app.security.rate_limiter import SQLiteRateLimiter
 from app.storage import InvestigationStore
 
@@ -59,6 +61,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     graph_store = GraphStore(settings.DATA_DIR / "graph.db")
     github_client = GitHubClient(token=settings.GITHUB_TOKEN)
     repo_store = RepoStore(settings.DATA_DIR / "repos.db")
+    processing_store = ProcessingStore(settings.DATA_DIR / "repos.db")
     ingest_limiter = SQLiteRateLimiter(
         settings.DATA_DIR / "ingest_limits.db",
         max_requests=settings.INGEST_RATE_LIMIT,
@@ -289,6 +292,52 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         if not repo_store.delete_repo(repo_id):
             raise HTTPException(status_code=404, detail="Repository not found.")
         return {"status": "deleted", "repo_id": repo_id}
+
+    def require_repo(repo_id: int) -> None:
+        if repo_store.get_repo(repo_id) is None:
+            raise HTTPException(status_code=404, detail="Repository not found.")
+
+    @app.post(
+        "/api/v1/repos/{repo_id}/process",
+        response_model=ProcessingSummary,
+        tags=["processing"],
+        dependencies=repo_access,
+    )
+    def process_repo_endpoint(repo_id: int) -> ProcessingSummary:
+        require_repo(repo_id)
+        return process_repository(repo_id, repo_store, processing_store)
+
+    @app.get("/api/v1/repos/{repo_id}/chunks", tags=["processing"], dependencies=repo_access)
+    def list_chunks_endpoint(
+        repo_id: int,
+        limit: int = Query(50, ge=1, le=200),
+        offset: int = Query(0, ge=0, le=2**62),
+        file_path: str | None = None,
+        language: str | None = None,
+        symbol_name: str | None = None,
+    ) -> dict[str, object]:
+        require_repo(repo_id)
+        items, total = processing_store.list_chunks(
+            repo_id, limit, offset, file_path, language, symbol_name
+        )
+        return {
+            "repo_id": repo_id, "total": total, "limit": limit, "offset": offset, "items": items
+        }
+
+    @app.get(
+        "/api/v1/repos/{repo_id}/relationships", tags=["processing"], dependencies=repo_access
+    )
+    def list_relationships_endpoint(
+        repo_id: int,
+        limit: int = Query(50, ge=1, le=200),
+        offset: int = Query(0, ge=0, le=2**62),
+        source_path: str | None = None,
+    ) -> dict[str, object]:
+        require_repo(repo_id)
+        items, total = processing_store.list_relationships(repo_id, limit, offset, source_path)
+        return {
+            "repo_id": repo_id, "total": total, "limit": limit, "offset": offset, "items": items
+        }
 
     @app.post("/api/v1/graph/entity", tags=["graph"], dependencies=repo_access)
     def add_graph_entity_endpoint(entity: GraphEntity) -> dict[str, str]:
