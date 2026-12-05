@@ -58,7 +58,9 @@ def parse_answer(text: str) -> RawAnswer:
         gaps = data.get("gaps_and_uncertainty")
         if isinstance(gaps, str):
             gaps = [gaps]
+        known = {"answer", "citations", "gaps_and_uncertainty"}
         return RawAnswer(
+            extra={k: v for k, v in data.items() if k not in known},
             answer=answer.strip(),
             citations=citations if isinstance(citations, list) else [],
             gaps_and_uncertainty=[

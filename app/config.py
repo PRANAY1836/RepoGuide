@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     MAX_AGENT_RETRIES: int = Field(default=2, ge=0, le=5)
 
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     # Repository search embeddings (see app/indexing). The model applies to "gemini" only.
     EMBEDDING_PROVIDER: Literal["gemini", "local"] = "gemini"
     EMBEDDING_MODEL: str = Field(default="gemini-embedding-001", pattern=r"^[A-Za-z0-9._-]+$")

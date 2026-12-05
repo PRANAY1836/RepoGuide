@@ -52,8 +52,9 @@ from app.models import (
 )
 from app.processing.service import ProcessingSummary, process_repository
 from app.processing.store import ProcessingStore
+from app.qa.learning import learn_repository
 from app.qa.llm import GeminiAnswerProvider
-from app.qa.models import AskRequest, AskResponse
+from app.qa.models import AskRequest, AskResponse, LearnResponse
 from app.qa.service import ask_repository
 from app.security.rate_limiter import SQLiteRateLimiter
 from app.storage import InvestigationStore
@@ -401,6 +402,22 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             index_store=index_store,
             answer_provider=GeminiAnswerProvider(settings.GEMINI_API_KEY, settings.GEMINI_MODEL),
             embedding_provider=None if lexical else get_embedding_provider(settings),
+        )
+
+    @app.post(
+        "/api/v1/repos/{repo_id}/learn",
+        response_model=LearnResponse,
+        tags=["qa"],
+        dependencies=repo_access,
+    )
+    def learn_repo_endpoint(repo_id: int) -> LearnResponse:
+        require_repo(repo_id)
+        return learn_repository(
+            repo_id,
+            repo_store=repo_store,
+            processing_store=processing_store,
+            index_store=index_store,
+            answer_provider=GeminiAnswerProvider(settings.GEMINI_API_KEY, settings.GEMINI_MODEL),
         )
 
     @app.post("/api/v1/graph/entity", tags=["graph"], dependencies=repo_access)

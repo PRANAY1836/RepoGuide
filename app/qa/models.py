@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.indexing.service import SearchMode
+from app.security import redact_secrets, strip_ansi_codes
 
 GroundingStatus = Literal["grounded", "partially_grounded", "insufficient_evidence"]
 
@@ -24,6 +25,13 @@ class AskRequest(BaseModel):
     search_mode: SearchMode = "hybrid"
     language: str | None = Field(default=None, max_length=50)
     file_path_prefix: str | None = Field(default=None, max_length=1000)
+    enable_multihop: bool = True
+
+    @field_validator("error_log")
+    @classmethod
+    def redact_error_log(cls, value: str | None) -> str | None:
+        # Redacted on arrival, so no later step can see the original.
+        return None if value is None else redact_secrets(strip_ansi_codes(value))
 
     @field_validator("question")
     @classmethod
@@ -52,6 +60,7 @@ class RawAnswer(BaseModel):
     citations: list[object] = Field(default_factory=list)
     gaps_and_uncertainty: list[str] = Field(default_factory=list)
     model_version: str | None = None  # the model the API says actually answered
+    extra: dict[str, object] = Field(default_factory=dict)  # other keys of the JSON reply
 
 
 class VerifiedCitation(BaseModel):
@@ -75,7 +84,7 @@ class EvidenceItem(BaseModel):
     score: float
     bm25_rank: int | None
     vector_rank: int | None
-    matched_via: Literal["both", "lexical", "semantic"]
+    matched_via: Literal["both", "lexical", "semantic", "relationship"]
     match_reasons: list[str]
 
 
@@ -91,3 +100,40 @@ class AskResponse(BaseModel):
     grounding_status: GroundingStatus
     model_name: str
     search_mode: SearchMode
+    retrieval_queries: list[str] = Field(default_factory=list)
+    multihop_applied: bool = False
+
+
+class DirectorySummary(BaseModel):
+    path: str
+    file_count: int
+    languages: list[str]
+    summary: str | None = None  # model-written, not verified
+
+
+class EntryPoint(BaseModel):
+    path: str
+    reason: str
+
+
+class KeyModule(BaseModel):
+    path: str
+    in_degree: int
+    out_degree: int
+    summary: str | None = None  # model-written, not verified
+
+
+class LearnResponse(BaseModel):
+    repo_id: int
+    commit_sha: str
+    project_overview: str
+    important_directories: list[DirectorySummary]
+    entry_points: list[EntryPoint]
+    key_modules: list[KeyModule]
+    key_execution_flows: list[str]
+    suggested_next_questions: list[str]
+    verified_citations: list[VerifiedCitation]
+    dropped_citations_count: int
+    gaps_and_uncertainty: list[str]
+    grounding_status: GroundingStatus
+    model_name: str

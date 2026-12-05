@@ -53,7 +53,7 @@ class SearchHit(BaseModel):
     score: float = Field(description="Reciprocal Rank Fusion score; comparable within one query.")
     bm25_rank: int | None
     vector_rank: int | None
-    matched_via: Literal["both", "lexical", "semantic"]
+    matched_via: Literal["both", "lexical", "semantic", "relationship"]
     match_reasons: list[str]
 
 

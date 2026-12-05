@@ -9,9 +9,17 @@ from app.indexing.embeddings import EmbeddingProvider
 from app.indexing.service import search_repository
 from app.indexing.store import IndexStore
 from app.ingest.store import RepoStore
+from app.processing.store import ProcessingStore
 from app.qa.citations import grounding_status, verify_citations
 from app.qa.llm import AnswerProvider
 from app.qa.models import AskRequest, AskResponse, EvidenceItem
+from app.qa.multihop import (
+    decompose,
+    enrich_follow_up,
+    expand_hits,
+    fuse_hit_lists,
+    resolve_repo_relationships,
+)
 from app.qa.prompts import build_prompt
 
 MAX_LOG_TERMS = 30
@@ -56,20 +64,46 @@ def ask_repository(
         raise RepoGuideError("Repository not found.", code="REPOSITORY_NOT_FOUND", status_code=404)
     commit_sha = str(repo["commit_sha"])
 
+    multihop = request.enable_multihop
     query = request.question
-    if request.error_log:
-        query = f"{query} {error_log_terms(request.error_log)}".strip()
-    hits = search_repository(
-        repo_id,
-        query,
-        top_k=request.top_k,
-        mode=request.search_mode,
-        language=request.language,
-        file_path_prefix=request.file_path_prefix,
-        repo_store=repo_store,
-        index_store=index_store,
-        provider=embedding_provider,
-    ).hits
+    if multihop:
+        query = enrich_follow_up(query, request.conversation_history)
+    rewritten = query != request.question
+    sub_queries = decompose(request.question) if multihop else []
+    log_terms = error_log_terms(request.error_log) if request.error_log else ""
+    queries = list(dict.fromkeys([f"{query} {log_terms}".strip(), *sub_queries]))
+
+    results = [
+        search_repository(
+            repo_id,
+            text,
+            top_k=request.top_k,
+            mode=request.search_mode,
+            language=request.language,
+            file_path_prefix=request.file_path_prefix,
+            repo_store=repo_store,
+            index_store=index_store,
+            provider=embedding_provider,
+        ).hits
+        for text in queries
+    ]
+    hits = fuse_hit_lists(results, request.top_k)
+
+    expanded = []
+    if multihop and hits:
+        graph = resolve_repo_relationships(
+            repo_id, repo_store, ProcessingStore(index_store.db_path)
+        )
+        expanded = expand_hits(
+            hits,
+            graph,
+            index_store.load_chunks(repo_id),
+            " ".join(queries),
+            language=request.language,
+            file_path_prefix=request.file_path_prefix,
+        )
+        hits = hits + expanded
+    applied = rewritten or len(queries) > 1 or bool(expanded)
 
     def respond(
         answer: str,
@@ -91,6 +125,8 @@ def ask_repository(
             grounding_status=grounding_status(len(hits), len(citations), dropped, gaps),
             model_name=model_name,
             search_mode=request.search_mode,
+            retrieval_queries=queries,
+            multihop_applied=applied,
         )
 
     prompt = build_prompt(request, hits)
