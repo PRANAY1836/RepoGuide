@@ -10,8 +10,8 @@ from app.config import Settings
 from app.main import create_app
 
 
-def test_evaluation_dataset_regression() -> None:
-    settings = Settings(APP_ENV="test")
+def test_evaluation_dataset_regression(tmp_path: Path) -> None:
+    settings = Settings(APP_ENV="test", DATA_DIR=tmp_path, SQLITE_DB_PATH=tmp_path / "eval.db")
     client = TestClient(create_app(settings_override=settings))
 
     dataset_path = Path("eval/dataset.json")

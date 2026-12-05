@@ -14,7 +14,11 @@ from fastapi.responses import JSONResponse
 from app.agent.workflow import run_agentic_investigation
 from app.config import Settings, get_settings
 from app.diagnosis import diagnose_full
-from app.errors import PayloadTooLargeError, register_exception_handlers
+from app.errors import (
+    BuildSleuthError,
+    PayloadTooLargeError,
+    register_exception_handlers,
+)
 from app.github.client import GitHubClient
 from app.graph.graph_store import GraphEdge, GraphEntity, GraphStore
 from app.hybrid_rag import run_hybrid_retrieval
@@ -189,15 +193,23 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             "retrieved_chunks": [c.model_dump() for c in state.retrieved_chunks],
         }
 
-    @app.get("/api/v1/github/diff", tags=["github"])
-    def get_github_diff(repo: str, commit: str) -> dict[str, str]:
+    repo_access = [Depends(require_repo_access)]
+
+    @app.get("/api/v1/github/diff", tags=["github"], dependencies=repo_access)
+    def get_github_diff(repo: str, commit: str, http_request: Request) -> dict[str, str]:
+        client_host = http_request.client.host if http_request.client else "unknown"
+        allowed, _remaining = ingest_limiter.check_rate_limit(f"diff:{client_host}")
+        if not allowed:
+            raise BuildSleuthError(
+                f"Diff rate limit of {settings.INGEST_RATE_LIMIT} per 15 minutes exceeded.",
+                code="DIFF_RATE_LIMITED",
+                status_code=429,
+            )
         try:
             diff_text = github_client.fetch_commit_diff(repo, commit)
             return {"repository": repo, "commit_sha": commit, "diff": diff_text}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-
-    repo_access = [Depends(require_repo_access)]
 
     @app.post(
         "/api/v1/repos/ingest",

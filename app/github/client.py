@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import logging
+import re
 import httpx
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
+
+# Always applied with fullmatch(): `$` would accept a trailing newline.
+OWNER_REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+COMMIT_SHA_RE = re.compile(r"[0-9a-fA-F]{7,40}")
 
 
 class GitHubClient:
@@ -44,16 +49,25 @@ class GitHubClient:
         return f"{parts[0]}/{parts[1]}"
 
     def fetch_commit_diff(self, repo_slug: str, commit_sha: str) -> str:
-        """Fetch unified diff for a given commit SHA."""
-        clean_repo = self.validate_repository_url(repo_slug)
-        url = f"{self.base_url}/repos/{clean_repo}/commits/{commit_sha}"
+        """Fetch unified diff for a given commit SHA.
+
+        Both arguments are validated before any URL is built, because the request carries
+        the server's token. Raises ValueError (without echoing the input) when invalid.
+        """
+        if not OWNER_REPO_RE.fullmatch(repo_slug) or repo_slug.split("/")[1] in (".", ".."):
+            raise ValueError("Repository must be in 'owner/repo' format.")
+        if not COMMIT_SHA_RE.fullmatch(commit_sha):
+            raise ValueError("Commit must be a 7 to 40 character hexadecimal SHA.")
+        url = f"{self.base_url}/repos/{repo_slug}/commits/{commit_sha}"
         try:
-            with httpx.Client(timeout=10.0) as client:
+            # No redirects: the only URL ever requested is the validated one above.
+            with httpx.Client(timeout=10.0, follow_redirects=False) as client:
                 resp = client.get(url, headers={**self._get_headers(), "Accept": "application/vnd.github.v3.diff"})
             if resp.status_code == 200:
                 return resp.text
             logger.warning("GitHub commit diff fetch returned HTTP %s", resp.status_code)
             return f"# Failed to fetch commit diff for {commit_sha} (HTTP {resp.status_code})"
         except Exception as exc:
-            logger.warning("GitHub API error: %s", exc)
-            return f"# Error fetching commit diff: {exc}"
+            # Class name only: httpx messages can quote header values, including the token.
+            logger.warning("GitHub API error: %s", exc.__class__.__name__)
+            return "# Error fetching commit diff: GitHub request failed."

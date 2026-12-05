@@ -3,10 +3,21 @@
 from __future__ import annotations
 
 from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+
+
+@pytest.fixture(autouse=True)
+def _offline_gemini(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests configure a dummy Gemini key; never let that reach the real API."""
+    monkeypatch.setattr(
+        "app.gemini_client.generate_gemini_diagnosis",
+        lambda **_kwargs: (None, "Gemini disabled in tests."),
+    )
 
 
 def get_test_client(tmp_path: Path, max_upload_bytes: int = 1024 * 1024) -> TestClient:
