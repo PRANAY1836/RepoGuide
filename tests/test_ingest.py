@@ -87,7 +87,7 @@ def fake_fetch(
 
 
 def test_extract_files_keeps_text_and_explains_every_skip() -> None:
-    files, skipped = extract_files(sample_zip(), IngestLimits())
+    files, skipped, _dups = extract_files(sample_zip(), IngestLimits())
     kept = {f.path: f for f in files}
     assert set(kept) == {"README.md", "src/app.py", "Dockerfile"}
     assert kept["src/app.py"].language == "python"
@@ -108,14 +108,14 @@ def test_extract_files_keeps_text_and_explains_every_skip() -> None:
 
 
 def test_binary_content_detected_without_binary_extension() -> None:
-    files, skipped = extract_files(make_zip({"r/blob.dat": b"abc\x00def"}), IngestLimits())
+    files, skipped, _dups = extract_files(make_zip({"r/blob.dat": b"abc\x00def"}), IngestLimits())
     assert files == []
     assert skipped[0].reason == "binary_content"
 
 
 def test_limits_enforced() -> None:
     data = make_zip({"r/a.py": "x" * 100, "r/b.py": "y = 1\n", "r/c.py": "z = 1\n"})
-    files, skipped = extract_files(data, IngestLimits(max_file_bytes=50, max_files=1))
+    files, skipped, _dups = extract_files(data, IngestLimits(max_file_bytes=50, max_files=1))
     assert [f.path for f in files] == ["b.py"]
     assert {s.path: s.reason for s in skipped} == {
         "a.py": "too_large",
@@ -139,7 +139,7 @@ def test_unreadable_entry_is_skipped_not_fatal() -> None:
     start = data.find(b"bad.py") + len("bad.py")
     for i in range(start, start + 8):
         data[i] ^= 0xFF
-    files, skipped = extract_files(bytes(data), IngestLimits())
+    files, skipped, _dups = extract_files(bytes(data), IngestLimits())
     assert [f.path for f in files] == ["good.py"]
     assert [(s.path, s.reason) for s in skipped] == [("bad.py", "read_error")]
 

@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.ingest.errors import IngestError
 from app.ingest.service_types import IngestedFile, RepoMetadata, SkippedFile
 
 
@@ -19,7 +20,8 @@ class RepoStore:
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
+        # A generous busy timeout lets concurrent writers queue instead of failing.
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         return conn
@@ -74,10 +76,13 @@ class RepoStore:
         ref: str | None,
         files: list[IngestedFile],
         skipped: list[SkippedFile],
+        max_snapshots: int | None = None,
     ) -> tuple[int, bool]:
         """Atomically store a snapshot. Re-ingesting the same commit replaces it in place.
 
-        Returns ``(repo_id, created)``; ``repo_id`` is stable across re-ingests.
+        Returns ``(repo_id, created)``; ``repo_id`` is stable across re-ingests. The write
+        lock is taken *before* the existence check, so concurrent ingests of the same
+        commit serialise and the later one refreshes the row instead of failing.
         """
         slug = metadata.full_name
         meta = (
@@ -88,11 +93,21 @@ class RepoStore:
         now = datetime.now(timezone.utc).isoformat()
         total_bytes = sum(f.size_bytes for f in files)
         with closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT repo_id FROM repos WHERE slug = ? AND commit_sha = ?",
                 (slug, commit_sha),
             ).fetchone()
             if row is None:
+                if max_snapshots is not None:
+                    held = conn.execute("SELECT COUNT(*) FROM repos").fetchone()[0]
+                    if held >= max_snapshots:
+                        raise IngestError(
+                            f"Snapshot limit of {max_snapshots} reached. "
+                            "Delete an ingested repository before adding another.",
+                            code="SNAPSHOT_QUOTA_EXCEEDED",
+                            status_code=507,
+                        )
                 cur = conn.execute(
                     """
                     INSERT INTO repos (slug, commit_sha, ref, github_repo_id, default_branch,
@@ -137,6 +152,12 @@ class RepoStore:
                 [(repo_id, s.path, s.reason) for s in skipped],
             )
         return repo_id, created
+
+    def delete_repo(self, repo_id: int) -> bool:
+        """Delete one snapshot and, via cascade, its files and skip records."""
+        with closing(self._connect()) as conn, conn:
+            cur = conn.execute("DELETE FROM repos WHERE repo_id = ?", (repo_id,))
+            return cur.rowcount > 0
 
     def list_repos(self) -> list[dict[str, object]]:
         with closing(self._connect()) as conn:

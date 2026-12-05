@@ -15,7 +15,7 @@ from urllib.parse import quote
 import httpx
 
 from app.github.client import GitHubClient
-from app.ingest.errors import IngestError
+from app.ingest.errors import IngestError, storage_failure
 from app.ingest.filters import IngestLimits
 from app.ingest.service_types import FetchedRepo, RepoMetadata
 
@@ -72,6 +72,9 @@ def _rate_limit_details(resp: httpx.Response) -> dict[str, object]:
     remaining = resp.headers.get("x-ratelimit-remaining")
     if remaining is not None:
         details["remaining"] = remaining
+    retry_after = resp.headers.get("retry-after")
+    if retry_after and retry_after.isdigit():
+        details["retry_after_seconds"] = int(retry_after)
     return details
 
 
@@ -86,7 +89,12 @@ def _raise_for_status(resp: httpx.Response, slug: str, ref: str | None = None) -
             code="GITHUB_AUTH_FAILED",
             status_code=502,
         )
-    if code == 429 or (code == 403 and resp.headers.get("x-ratelimit-remaining") == "0"):
+    # Primary limit (remaining == 0), secondary/abuse limit (Retry-After), or explicit 429.
+    if (
+        code == 429
+        or (code == 403 and resp.headers.get("x-ratelimit-remaining") == "0")
+        or (code == 403 and "retry-after" in resp.headers)
+    ):
         raise IngestError(
             "GitHub API rate limit reached. Set GITHUB_TOKEN for a higher limit or retry later.",
             code="GITHUB_RATE_LIMITED",
@@ -120,7 +128,13 @@ def _raise_for_status(resp: httpx.Response, slug: str, ref: str | None = None) -
     )
 
 
-def _parse_metadata(payload: dict[str, object], requested_slug: str) -> RepoMetadata:
+def _parse_metadata(payload: object, requested_slug: str) -> RepoMetadata:
+    if not isinstance(payload, dict):
+        raise IngestError(
+            "GitHub returned an unexpected metadata response.",
+            code="GITHUB_ERROR",
+            status_code=502,
+        )
     full_name = str(payload.get("full_name") or requested_slug)
     if not SLUG_RE.match(full_name):
         raise IngestError(
@@ -214,6 +228,10 @@ def fetch_repository(
         raise IngestError(
             "GitHub returned an unreadable response.", code="GITHUB_ERROR", status_code=502
         ) from exc
+    except OSError as exc:  # e.g. disk full while spooling the download
+        archive.close()
+        logger.error("Storage failure while spooling archive: %s", exc.__class__.__name__)
+        raise storage_failure() from exc
     except BaseException:
         archive.close()
         raise

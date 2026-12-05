@@ -16,3 +16,12 @@ class IngestError(BuildSleuthError):
         details: dict[str, object] | None = None,
     ) -> None:
         super().__init__(message, code=code, status_code=status_code, details=details)
+
+
+def storage_failure() -> IngestError:
+    """A genuine local I/O failure (disk full, read error). Never treated as bad input."""
+    return IngestError(
+        "A storage error occurred while processing the repository archive.",
+        code="INGEST_IO_ERROR",
+        status_code=500,
+    )

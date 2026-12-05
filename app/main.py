@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import hmac
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -17,6 +18,7 @@ from app.errors import PayloadTooLargeError, register_exception_handlers
 from app.github.client import GitHubClient
 from app.graph.graph_store import GraphEdge, GraphEntity, GraphStore
 from app.hybrid_rag import run_hybrid_retrieval
+from app.ingest.errors import IngestError
 from app.ingest.schemas import IngestRequest, IngestSummary
 from app.ingest.service import ingest_repository
 from app.ingest.store import RepoStore
@@ -29,18 +31,38 @@ from app.models import (
     RetrievalInspectRequest,
     RetrievalInspectResponse,
 )
+from app.security.rate_limiter import SQLiteRateLimiter
 from app.storage import InvestigationStore
 
 
 def create_app(settings_override: Settings | None = None) -> FastAPI:
     """Create and configure the BuildSleuth FastAPI application."""
     settings = settings_override or get_settings()
+    if settings.APP_ENV == "production" and not settings.INGEST_API_KEY.strip():
+        raise RuntimeError(
+            "INGEST_API_KEY must be set to a non-empty value when APP_ENV=production; "
+            "refusing to start with unauthenticated repository endpoints."
+        )
     configure_logging(settings.LOG_LEVEL)
     settings.DATA_DIR.mkdir(parents=True, exist_ok=True)
     store = InvestigationStore(settings.SQLITE_DB_PATH)
     graph_store = GraphStore(settings.DATA_DIR / "graph.db")
     github_client = GitHubClient(token=settings.GITHUB_TOKEN)
     repo_store = RepoStore(settings.DATA_DIR / "repos.db")
+    ingest_limiter = SQLiteRateLimiter(
+        settings.DATA_DIR / "ingest_limits.db",
+        max_requests=settings.INGEST_RATE_LIMIT,
+        window_seconds=900,
+    )
+
+    def require_repo_access(request: Request) -> None:
+        """Require ``X-API-Key`` on repository endpoints when INGEST_API_KEY is configured."""
+        expected = settings.INGEST_API_KEY.strip()
+        if not expected:
+            return
+        supplied = request.headers.get("X-API-Key", "")
+        if not hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")):
+            raise HTTPException(status_code=401, detail="Missing or invalid X-API-Key.")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
@@ -59,7 +81,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         allow_origins=settings.cors_origins_list,
         allow_credentials=False,
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
+        allow_headers=["Content-Type", "Authorization", "X-Request-ID", "X-API-Key"],
     )
 
     @app.middleware("http")
@@ -175,17 +197,36 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
-    @app.post("/api/v1/repos/ingest", response_model=IngestSummary, tags=["repos"])
-    def ingest_repo_endpoint(request: IngestRequest) -> IngestSummary:
+    repo_access = [Depends(require_repo_access)]
+
+    @app.post(
+        "/api/v1/repos/ingest",
+        response_model=IngestSummary,
+        tags=["repos"],
+        dependencies=repo_access,
+    )
+    def ingest_repo_endpoint(request: IngestRequest, http_request: Request) -> IngestSummary:
+        client_host = http_request.client.host if http_request.client else "unknown"
+        allowed, _remaining = ingest_limiter.check_rate_limit(f"ingest:{client_host}")
+        if not allowed:
+            raise IngestError(
+                f"Ingest rate limit of {settings.INGEST_RATE_LIMIT} per 15 minutes exceeded.",
+                code="INGEST_RATE_LIMITED",
+                status_code=429,
+            )
         return ingest_repository(
-            request.repository, request.ref, store=repo_store, token=settings.GITHUB_TOKEN
+            request.repository,
+            request.ref,
+            store=repo_store,
+            token=settings.GITHUB_TOKEN,
+            max_snapshots=settings.INGEST_MAX_SNAPSHOTS,
         )
 
-    @app.get("/api/v1/repos", tags=["repos"])
+    @app.get("/api/v1/repos", tags=["repos"], dependencies=repo_access)
     def list_repos_endpoint() -> dict[str, object]:
         return {"items": repo_store.list_repos()}
 
-    @app.get("/api/v1/repos/{repo_id}/files", tags=["repos"])
+    @app.get("/api/v1/repos/{repo_id}/files", tags=["repos"], dependencies=repo_access)
     def list_repo_files_endpoint(repo_id: int) -> dict[str, object]:
         repo = repo_store.get_repo(repo_id)
         if repo is None:
@@ -195,6 +236,12 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             "files": repo_store.list_files(repo_id),
             "skipped": repo_store.list_skipped(repo_id),
         }
+
+    @app.delete("/api/v1/repos/{repo_id}", tags=["repos"], dependencies=repo_access)
+    def delete_repo_endpoint(repo_id: int) -> dict[str, object]:
+        if not repo_store.delete_repo(repo_id):
+            raise HTTPException(status_code=404, detail="Repository not found.")
+        return {"status": "deleted", "repo_id": repo_id}
 
     @app.post("/api/v1/graph/entity", tags=["graph"])
     def add_graph_entity_endpoint(entity: GraphEntity) -> dict[str, str]:

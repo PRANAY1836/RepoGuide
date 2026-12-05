@@ -21,13 +21,19 @@ class IngestLimits:
     max_entries: int = 50_000  # archive entries of any kind; guards against tiny-entry bombs
 
 
+# Unambiguous dependency/cache/tooling folders: skipped at any depth.
 SKIP_DIRS: frozenset[str] = frozenset(
     {
-        ".git", ".hg", ".svn", ".idea", ".vscode", ".venv", "venv", "env",
+        ".git", ".hg", ".svn", ".idea", ".vscode", ".venv", "venv",
         "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
-        ".tox", ".next", ".nuxt", ".gradle", "dist", "build", "target", "out",
-        "vendor", "bower_components", "coverage", "site-packages",
+        ".tox", ".next", ".nuxt", ".gradle", "bower_components", "site-packages",
     }
+)
+
+# Names that are build output or vendored code at the repo root, but often hold real
+# source deeper down (e.g. ``src/build/``, ``cmd/x/vendor/``): skipped only at the root.
+ROOT_ONLY_SKIP_DIRS: frozenset[str] = frozenset(
+    {"dist", "build", "target", "out", "vendor", "env", "coverage"}
 )
 
 SKIP_FILENAMES: frozenset[str] = frozenset(
@@ -48,7 +54,9 @@ BINARY_EXTENSIONS: frozenset[str] = frozenset(
     }
 )
 
-GENERATED_SUFFIXES: tuple[str, ...] = (".min.js", ".min.css", ".map", ".lock")
+GENERATED_SUFFIXES: tuple[str, ...] = (
+    ".min.js", ".min.css", ".js.map", ".css.map", ".ts.map", ".lock",
+)
 
 LANGUAGE_BY_EXTENSION: dict[str, str] = {
     ".py": "python", ".pyi": "python", ".js": "javascript", ".jsx": "javascript",
@@ -82,7 +90,10 @@ def normalize_archive_path(raw: str) -> str | None:
 def skip_reason_for_path(path: str) -> str | None:
     """Return a skip reason based on the path alone, or None to keep evaluating."""
     pure = PurePosixPath(path)
-    if any(part.lower() in SKIP_DIRS for part in pure.parts[:-1]):
+    dir_parts = [part.lower() for part in pure.parts[:-1]]
+    if any(part in SKIP_DIRS for part in dir_parts):
+        return "excluded_directory"
+    if dir_parts and dir_parts[0] in ROOT_ONLY_SKIP_DIRS:
         return "excluded_directory"
     name = pure.name.lower()
     if name in SKIP_FILENAMES:
