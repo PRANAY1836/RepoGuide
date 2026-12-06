@@ -1,7 +1,8 @@
 /** Typed client for the RepoGuide FastAPI backend. Shapes mirror the Pydantic models. */
 
 export type SearchMode = 'hybrid' | 'lexical' | 'semantic'
-export type GroundingStatus = 'grounded' | 'partially_grounded' | 'insufficient_evidence'
+/** 'general_knowledge': nothing in the repository was verified; the reply is general_context only. */
+export type GroundingStatus = 'grounded' | 'partially_grounded' | 'insufficient_evidence' | 'general_knowledge'
 
 export interface Health { status: 'ok'; service: string; version: string }
 

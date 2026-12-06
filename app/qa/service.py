@@ -25,6 +25,13 @@ from app.qa.prompts import build_prompt
 
 logger = logging.getLogger(__name__)
 
+# Stands in for the model's answer whenever nothing in it could be verified but general
+# context is available: unverified repository claims are never shown without a warning.
+GENERAL_KNOWLEDGE_NOTE = (
+    "No direct evidence in this repository; answered from general technical knowledge."
+)
+UNSUPPORTED_NOTE = "No citation could be verified; treat the answer as unsupported."
+
 MAX_LOG_TERMS = 30
 MAX_LOG_TERM_CHARS = 600
 
@@ -121,6 +128,7 @@ def ask_repository(
         general_context: str = "",
     ) -> AskResponse:
         citations = citations or []
+        general_context = general_context if request.allow_general_knowledge else ""
         return AskResponse(
             repo_id=repo_id,
             commit_sha=commit_sha,
@@ -130,12 +138,14 @@ def ask_repository(
             dropped_citations_count=dropped,
             retrieved_evidence=[EvidenceItem.model_validate(h.model_dump()) for h in hits],
             gaps_and_uncertainty=gaps,
-            grounding_status=grounding_status(len(hits), len(citations), dropped, gaps),
+            grounding_status=grounding_status(
+                len(hits), len(citations), dropped, gaps, general=bool(general_context)
+            ),
             model_name=model_name,
             search_mode=request.search_mode,
             retrieval_queries=queries,
             multihop_applied=applied,
-            general_context=general_context if request.allow_general_knowledge else "",
+            general_context=general_context,
         )
 
     prompt = build_prompt(request, hits)
@@ -153,14 +163,18 @@ def ask_repository(
                 gaps.append(f"General technical context was unavailable: {exc.message}")
             else:
                 general = raw.general_context
-                if general:
-                    model_name = raw.model_version or model_name
+        if general:
+            return respond(
+                GENERAL_KNOWLEDGE_NOTE,
+                [GENERAL_KNOWLEDGE_NOTE],
+                raw.model_version or model_name,
+                general_context=general,
+            )
         return respond(
             "No matching code or documentation was found, so this question cannot be answered "
             "from the repository.",
             gaps,
             model_name,
-            general_context=general,
         )
 
     raw = answer_provider.generate_answer(prompt.system, prompt.user)
@@ -172,14 +186,19 @@ def ask_repository(
         gaps.append(f"{prompt.omitted} retrieved chunk(s) did not fit in the prompt.")
     if prompt.truncated:
         gaps.append(f"{prompt.truncated} retrieved chunk(s) were truncated to fit the prompt.")
-    if not verified:
-        gaps.append("No citation could be verified; treat the answer as unsupported.")
+    general = raw.general_context if request.allow_general_knowledge else ""
     answer = raw.answer or "The retrieved repository evidence does not answer this question."
+    if not verified and general:
+        # General knowledge only: the model's own answer is unverified, so it is replaced.
+        answer = GENERAL_KNOWLEDGE_NOTE
+        gaps.append(GENERAL_KNOWLEDGE_NOTE)
+    elif not verified:
+        gaps.append(UNSUPPORTED_NOTE)
     return respond(
         answer,
         gaps,
         raw.model_version or answer_provider.model_name,
         verified,
         dropped,
-        general_context=raw.general_context,
+        general_context=general,
     )

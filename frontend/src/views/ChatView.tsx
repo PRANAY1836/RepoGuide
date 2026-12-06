@@ -57,15 +57,22 @@ function Answer({
   onInspect: () => void
 }) {
   const count = result.verified_citations.length
+  const general = result.general_context?.trim() ?? ''
+  // Nothing in the repository was verified: the general context is the whole reply, so it is the
+  // body. The backend's `answer` is then only its fixed "no direct evidence" note.
+  const generalOnly = result.grounding_status === 'general_knowledge' && general !== ''
+  const gaps = generalOnly ? result.gaps_and_uncertainty.filter((g) => g !== result.answer) : result.gaps_and_uncertainty
   return (
     <article className="flex flex-col gap-gutter-lg">
       <div className="flex flex-wrap items-center justify-between gap-gutter-sm border-b border-outline pb-gutter-md">
         <div className="flex flex-wrap items-center gap-gutter-sm">
           <GroundingBadge status={result.grounding_status} />
-          <button type="button" onClick={onInspect} title="Show this answer's evidence" className="chip gap-1.5 border-outline bg-surface-card px-2 text-label-sm tabular-nums text-on-surface-panel hover:bg-surface-hover">
-            <ShieldCheck size={12} className="text-on-primary-tint" aria-hidden="true" />
-            {count} verified citation{count === 1 ? '' : 's'}
-          </button>
+          {(!generalOnly || result.retrieved_evidence.length > 0) && (
+            <button type="button" onClick={onInspect} title="Show this answer's evidence" className="chip gap-1.5 border-outline bg-surface-card px-2 text-label-sm tabular-nums text-on-surface-panel hover:bg-surface-hover">
+              <ShieldCheck size={12} className="text-on-primary-tint" aria-hidden="true" />
+              {count} verified citation{count === 1 ? '' : 's'}
+            </button>
+          )}
           {result.dropped_citations_count > 0 && (
             <span className="text-label-sm text-on-surface-subtle">
               {result.dropped_citations_count} unverifiable dropped
@@ -79,7 +86,17 @@ function Answer({
           {result.multihop_applied && <span className="chip-primary px-2 text-label-sm">Multi-hop</span>}
         </div>
       </div>
-      <RichText text={result.answer} citations={result.verified_citations} onCite={onCite} />
+      {generalOnly ? (
+        <div className="flex flex-col gap-gutter-sm">
+          <p className="whitespace-pre-wrap break-words text-body-md text-on-surface-panel">{general}</p>
+          <p className="flex items-start gap-1.5 text-label-sm text-on-surface-subtle">
+            <BookOpen size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
+            From general technical knowledge outside this repository. Not verified against its code, so no repository citations apply.
+          </p>
+        </div>
+      ) : (
+        <RichText text={result.answer} citations={result.verified_citations} onCite={onCite} />
+      )}
       {count > 0 && (
         <div className="flex flex-wrap items-center gap-1">
           <span className="mr-1 text-label-sm uppercase text-on-surface-subtle">Citations</span>
@@ -88,8 +105,8 @@ function Answer({
           ))}
         </div>
       )}
-      {result.general_context?.trim() && <GeneralContext text={result.general_context.trim()} />}
-      <Gaps items={result.gaps_and_uncertainty} />
+      {!generalOnly && general && <GeneralContext text={general} />}
+      <Gaps items={gaps} tone={generalOnly ? 'muted' : 'warning'} />
     </article>
   )
 }

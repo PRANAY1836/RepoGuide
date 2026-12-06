@@ -62,8 +62,12 @@ def verify_citations(
 
 
 def grounding_status(
-    retrieved: int, verified: int, dropped: int, gaps: list[str]
+    retrieved: int, verified: int, dropped: int, gaps: list[str], *, general: bool = False
 ) -> GroundingStatus:
-    if not retrieved or not verified:
+    """``general``: the reply carries general context. It only matters with nothing verified,
+    and then never counts as grounding: it marks the reply as general knowledge instead."""
+    if not verified:
+        return "general_knowledge" if general else "insufficient_evidence"
+    if not retrieved:
         return "insufficient_evidence"
     return "partially_grounded" if dropped or gaps else "grounded"

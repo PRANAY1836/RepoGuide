@@ -9,7 +9,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.indexing.service import SearchMode
 from app.security import redact_secrets, strip_ansi_codes
 
-GroundingStatus = Literal["grounded", "partially_grounded", "insufficient_evidence"]
+# "general_knowledge": nothing in the repository was verified, and the reply is general
+# technical background (general_context) only. It is never a repository-grounded answer.
+GroundingStatus = Literal[
+    "grounded", "partially_grounded", "insufficient_evidence", "general_knowledge"
+]
 
 
 class ConversationTurn(BaseModel):

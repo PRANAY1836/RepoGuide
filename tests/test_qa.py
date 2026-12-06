@@ -31,7 +31,7 @@ from app.qa.prompts import (
     SYSTEM_PROMPT,
     build_prompt,
 )
-from app.qa.service import error_log_terms
+from app.qa.service import GENERAL_KNOWLEDGE_NOTE, UNSUPPORTED_NOTE, error_log_terms
 
 KEY = "test-api-key"
 GEMINI_KEY = "fake-gemini-secret-456"
@@ -115,6 +115,12 @@ def test_grounding_status_rules() -> None:
     assert grounding_status(0, 0, 0, []) == "insufficient_evidence"
     assert grounding_status(2, 1, 1, []) == "partially_grounded"
     assert grounding_status(2, 1, 0, ["unknown env"]) == "partially_grounded"
+    # General context labels a reply with nothing verified; it never grounds or downgrades one.
+    assert grounding_status(0, 0, 0, [], general=True) == "general_knowledge"
+    assert grounding_status(2, 0, 3, ["x"], general=True) == "general_knowledge"
+    assert grounding_status(2, 0, 3, ["x"], general=False) == "insufficient_evidence"
+    assert grounding_status(2, 1, 0, [], general=True) == "grounded"
+    assert grounding_status(2, 1, 1, [], general=True) == "partially_grounded"
 
 
 # ---------------------------------------------------------------- prompt
@@ -432,7 +438,7 @@ def test_strict_mode_without_evidence_makes_no_model_call(
     assert fake.requests == []
 
 
-def test_general_knowledge_without_evidence_stays_ungrounded(
+def test_general_knowledge_without_evidence_is_labelled_general(
     tmp_path: Path, fake: FakeGemini
 ) -> None:
     client, url = setup(tmp_path, index=False)
@@ -440,10 +446,11 @@ def test_general_knowledge_without_evidence_stays_ungrounded(
     for request in NO_MATCH:
         body = client.post(url, json=request).json()  # allow_general_knowledge defaults on
         assert body["general_context"] == TFIDF
-        assert body["grounding_status"] == "insufficient_evidence"
+        assert body["grounding_status"] == "general_knowledge"
         # The model's own answer and its made-up citation are discarded.
         assert body["verified_citations"] == [] and body["dropped_citations_count"] == 0
-        assert body["answer"].startswith("No matching code or documentation was found")
+        assert body["answer"] == GENERAL_KNOWLEDGE_NOTE
+        assert body["gaps_and_uncertainty"] == [GENERAL_KNOWLEDGE_NOTE]
         assert body["retrieved_evidence"] == [] and body["model_name"] == "gemini-served-1"
         assert fake.system == GENERAL_KNOWLEDGE_SYSTEM_PROMPT
         assert NO_EVIDENCE_NOTE in fake.prompt and "<untrusted-chunk" not in fake.prompt
@@ -481,14 +488,25 @@ def test_general_context_is_kept_apart_from_a_grounded_answer(
     assert fake.system == GENERAL_KNOWLEDGE_SYSTEM_PROMPT
 
 
-def test_general_context_never_rescues_bad_citations(tmp_path: Path, fake: FakeGemini) -> None:
+@pytest.mark.parametrize("allow", [True, False])
+def test_general_context_never_rescues_bad_citations(
+    tmp_path: Path, fake: FakeGemini, allow: bool
+) -> None:
     client, url = setup(tmp_path)
     fake.general_context = TFIDF
     fake.citation_overrides = {"file_path": "src/fake.py"}
-    body = client.post(url, json=QUESTION).json()
+    body = client.post(url, json={**QUESTION, "allow_general_knowledge": allow}).json()
     assert body["verified_citations"] == [] and body["dropped_citations_count"] == 1
-    assert body["grounding_status"] == "insufficient_evidence"
-    assert body["general_context"] == TFIDF
+    gaps = body["gaps_and_uncertainty"]
+    if allow:
+        # Labelled general knowledge, and the unverified repository answer is not shown at all.
+        assert body["grounding_status"] == "general_knowledge"
+        assert body["answer"] == GENERAL_KNOWLEDGE_NOTE and body["general_context"] == TFIDF
+        assert GENERAL_KNOWLEDGE_NOTE in gaps and UNSUPPORTED_NOTE not in gaps
+    else:
+        assert body["grounding_status"] == "insufficient_evidence"
+        assert body["answer"] == "It compares hashes." and body["general_context"] == ""
+        assert UNSUPPORTED_NOTE in gaps and GENERAL_KNOWLEDGE_NOTE not in gaps
 
 
 def test_strict_mode_discards_general_context(tmp_path: Path, fake: FakeGemini) -> None:
@@ -499,13 +517,25 @@ def test_strict_mode_discards_general_context(tmp_path: Path, fake: FakeGemini) 
     assert fake.system == SYSTEM_PROMPT
 
 
-def test_general_context_only_reply_gets_a_plain_answer(tmp_path: Path, fake: FakeGemini) -> None:
+def test_general_context_only_reply_is_general_knowledge(
+    tmp_path: Path, fake: FakeGemini
+) -> None:
     client, url = setup(tmp_path)
     fake.answer, fake.cite, fake.general_context = "", False, TFIDF
     body = client.post(url, json=QUESTION).json()
+    assert body["answer"] == GENERAL_KNOWLEDGE_NOTE and body["general_context"] == TFIDF
+    assert body["grounding_status"] == "general_knowledge" and body["verified_citations"] == []
+    assert body["retrieved_evidence"]  # evidence was retrieved; it just did not answer this
+    assert UNSUPPORTED_NOTE not in body["gaps_and_uncertainty"]
+
+
+def test_empty_reply_in_strict_mode_is_insufficient(tmp_path: Path, fake: FakeGemini) -> None:
+    client, url = setup(tmp_path)
+    fake.answer, fake.cite, fake.general_context = "", False, TFIDF
+    body = client.post(url, json={**QUESTION, "allow_general_knowledge": False}).json()
     assert body["answer"] == "The retrieved repository evidence does not answer this question."
-    assert body["general_context"] == TFIDF and body["verified_citations"] == []
-    assert body["grounding_status"] == "insufficient_evidence"
+    assert body["grounding_status"] == "insufficient_evidence" and body["general_context"] == ""
+    assert UNSUPPORTED_NOTE in body["gaps_and_uncertainty"]
 
 
 def test_error_log_history_and_lexical_mode(tmp_path: Path, fake: FakeGemini) -> None:

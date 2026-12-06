@@ -28,6 +28,7 @@ GROUNDING = {
     "grounded": ("Grounded", "green"),
     "partially_grounded": ("Partially grounded", "orange"),
     "insufficient_evidence": ("Insufficient evidence", "red"),
+    "general_knowledge": ("General knowledge (outside repo)", "blue"),
 }
 
 _PUNCTUATION = re.compile(r"([\\`*_{}\[\]()<>#+\-.!|~$:])")
@@ -93,6 +94,9 @@ def render_gaps(gaps: list[str]) -> None:
 def render_answer(result: dict[str, Any]) -> None:
     grounding_badge(result)
     render_prose(result["answer"])
+    general = (result.get("general_context") or "").strip()
+    if general:
+        st.info("**General Technical Context (Outside Repository)**\n\n" + esc(general))
     render_citations(result["verified_citations"])
     evidence = result["retrieved_evidence"]
     with st.expander(f"Evidence Explorer ({len(evidence)})"):

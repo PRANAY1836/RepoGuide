@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { AlertTriangle, Loader2, X } from 'lucide-react'
+import { AlertTriangle, Info, Loader2, X } from 'lucide-react'
 import type { GroundingStatus } from '../api/client'
 
 const GROUNDING: Record<GroundingStatus, { label: string; box: string; dot: string }> = {
@@ -17,6 +17,11 @@ const GROUNDING: Record<GroundingStatus, { label: string; box: string; dot: stri
     label: 'Insufficient Evidence',
     box: 'border-outline bg-error text-on-error',
     dot: 'bg-on-error',
+  },
+  general_knowledge: {
+    label: 'General Knowledge (Outside Repo)',
+    box: 'border-primary-border bg-primary-tint text-on-primary-tint',
+    dot: 'bg-primary',
   },
 }
 
@@ -47,13 +52,17 @@ export function ErrorBox({ message }: { message: string }) {
   )
 }
 
-export function Gaps({ items }: { items: string[] }) {
+export function Gaps({ items, tone = 'warning' }: { items: string[]; tone?: 'warning' | 'muted' }) {
   if (items.length === 0) return null
+  const warning = tone === 'warning'
+  const Icon = warning ? AlertTriangle : Info
   return (
-    <div role="note" className="flex items-start gap-gutter-md rounded-md border border-warning-border bg-warning p-gutter-md">
-      <AlertTriangle size={16} className="mt-0.5 shrink-0 text-on-warning" aria-hidden="true" />
+    <div role="note" className={`flex items-start gap-gutter-md rounded-md border p-gutter-md ${warning ? 'border-warning-border bg-warning' : 'border-outline bg-surface-panel'}`}>
+      <Icon size={16} className={`mt-0.5 shrink-0 ${warning ? 'text-on-warning' : 'text-on-surface-subtle'}`} aria-hidden="true" />
       <div className="flex min-w-0 flex-col gap-1">
-        <span className="text-label-md text-on-warning">Gaps &amp; Uncertainty</span>
+        <span className={`text-label-md ${warning ? 'text-on-warning' : 'text-on-surface-muted'}`}>
+          {warning ? 'Gaps & Uncertainty' : 'Notes'}
+        </span>
         <ul className="flex flex-col gap-1 text-body-sm text-on-surface-panel">
           {items.map((item, i) => (
             <li key={i} className="break-words">{item}</li>
