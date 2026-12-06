@@ -6,10 +6,12 @@ import hmac
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.agent.workflow import run_agentic_investigation
 from app.config import Settings, get_settings
@@ -58,6 +60,11 @@ from app.qa.models import AskRequest, AskResponse, LearnResponse
 from app.qa.service import ask_repository
 from app.security.rate_limiter import SQLiteRateLimiter
 from app.storage import InvestigationStore
+
+# First path segments the UI fallback never answers, so API clients always get JSON errors.
+RESERVED_PREFIXES = frozenset(
+    {"api", "assets", "health", "ready", "docs", "redoc", "openapi.json", "diagnose"}
+)
 
 
 def create_app(settings_override: Settings | None = None) -> FastAPI:
@@ -205,8 +212,17 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     def system_status() -> dict[str, object]:
         return settings.safe_diagnostic_summary()
 
-    @app.post("/diagnose", response_model=DiagnoseResponse, tags=["diagnosis"])
-    @app.post("/api/v1/diagnose", response_model=DiagnoseResponse, tags=["diagnosis"])
+    # Diagnosis, retrieval inspection and investigation can spend Gemini quota and write
+    # investigation history, so they need the key like the repository routes.
+    @app.post(
+        "/diagnose", response_model=DiagnoseResponse, tags=["diagnosis"], dependencies=repo_access
+    )
+    @app.post(
+        "/api/v1/diagnose",
+        response_model=DiagnoseResponse,
+        tags=["diagnosis"],
+        dependencies=repo_access,
+    )
     def diagnose_endpoint(request: DiagnoseRequest) -> DiagnoseResponse:
         raw_log = request.log or request.log_text or ""
         encoded_len = len(raw_log.encode("utf-8"))
@@ -221,6 +237,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         "/api/v1/retrieval/inspect",
         response_model=RetrievalInspectResponse,
         tags=["retrieval"],
+        dependencies=repo_access,
     )
     def inspect_retrieval_endpoint(
         request: RetrievalInspectRequest,
@@ -233,7 +250,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         inspection, _inj = run_hybrid_retrieval(request)
         return inspection
 
-    @app.post("/api/v1/agent/investigate", tags=["agent"])
+    @app.post("/api/v1/agent/investigate", tags=["agent"], dependencies=repo_access)
     def agent_investigate_endpoint(request: DiagnoseRequest) -> dict[str, object]:
         raw_log = request.log or request.log_text or ""
         state = run_agentic_investigation(
@@ -393,7 +410,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         "/api/v1/repos/{repo_id}/search",
         response_model=SearchResponse,
         tags=["search"],
-        dependencies=repo_access,
+        dependencies=limited_repo_access,  # semantic search spends embedding quota
     )
     def search_repo_endpoint(repo_id: int, request: SearchRequest) -> SearchResponse:
         require_repo(repo_id)
@@ -476,7 +493,44 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Investigation not found.")
         return found
 
+    # Registered last, so every API route above is matched first.
+    mount_frontend(app, settings.FRONTEND_DIST_DIR)
     return app
+
+
+def mount_frontend(app: FastAPI, dist_dir: Path) -> None:
+    """Serve the built React UI from ``dist_dir`` when it has an index.html; else do nothing.
+
+    Unknown paths get index.html (SPA fallback), except under RESERVED_PREFIXES, which keep
+    FastAPI's JSON 404, and names with a file extension, which are missing files.
+    """
+    dist = dist_dir.resolve()
+    index = dist / "index.html"
+    if not index.is_file():
+        return
+    if (dist / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+    no_cache = {"Cache-Control": "no-cache"}  # index.html names the hashed asset files
+
+    @app.get("/", include_in_schema=False)
+    def frontend_index() -> FileResponse:
+        return FileResponse(index, headers=no_cache)
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def frontend_fallback(full_path: str) -> FileResponse:
+        if full_path.split("/", 1)[0].lower() in RESERVED_PREFIXES:
+            raise HTTPException(status_code=404, detail="Not Found")
+        try:
+            candidate = (dist / full_path).resolve()
+            # is_relative_to also rejects absolute and drive paths, which replace dist entirely.
+            found = candidate.is_relative_to(dist) and candidate.is_file()
+        except (OSError, ValueError):  # e.g. an embedded NUL byte
+            found = False
+        if found:
+            return FileResponse(candidate)  # e.g. a favicon at the top of dist/
+        if "." in full_path.rsplit("/", 1)[-1]:
+            raise HTTPException(status_code=404, detail="Not Found")
+        return FileResponse(index, headers=no_cache)
 
 
 app = create_app()

@@ -1,14 +1,25 @@
-__pycache__
+# Python
+__pycache__/
+**/__pycache__/
 *.pyc
 *.pyo
 *.pyd
 .venv
 venv
-.git
-.gitignore
-.env
-data/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+
+# Frontend: the image runs its own `npm ci` and `npm run build`.
 frontend/node_modules/
 frontend/dist/
-.pytest_cache/
-.coverage
+
+# Never send local data, secrets or history into the build context.
+data/
+data/*.db
+.env
+.env.*
+.git
+.gitignore
+.claude/

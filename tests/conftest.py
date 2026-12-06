@@ -25,6 +25,8 @@ os.environ.update(
         "GEMINI_API_KEY": "",
         "GITHUB_TOKEN": "",
         "INGEST_API_KEY": "",
+        # A local `npm run build` must not change what the API tests see at "/".
+        "FRONTEND_DIST_DIR": str(_TEST_DATA / "no-frontend-dist"),
     }
 )
 

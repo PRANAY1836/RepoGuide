@@ -61,7 +61,9 @@ npm --prefix frontend run dev
 ```
 
 `npm --prefix frontend run build` type-checks and writes static files to `frontend/dist`.
-That output has no proxy of its own: serve it from the same origin as the API.
+That output has no proxy of its own: serve it from the same origin as the API. The backend
+does this itself: when `frontend/dist/index.html` exists it serves the UI at `/`
+(`FRONTEND_DIST_DIR` overrides the location), so http://127.0.0.1:8000 opens the app.
 
 Evaluation (temporary database, no network, `data/` untouched):
 
@@ -84,25 +86,25 @@ Tests:
 | Method and path | Key | Rate limit |
 |---|---|---|
 | `GET /health`, `GET /ready`, `GET /api/v1/status` | no | none |
+| `GET /`, `GET /assets/*` (built UI, when `frontend/dist` exists) | no | none |
 | `GET /api/v1/repos` | yes | none |
 | `POST /api/v1/repos/ingest`, `POST /api/v1/repos/upload` | yes | `INGEST_RATE_LIMIT` |
 | `GET /api/v1/repos/{repo_id}/files`, `/chunks`, `/relationships` | yes | none |
 | `DELETE /api/v1/repos/{repo_id}` | yes | none |
-| `POST /api/v1/repos/{repo_id}/process`, `/index`, `/ask`, `/learn` | yes | `REPO_RATE_LIMIT` |
-| `POST /api/v1/repos/{repo_id}/search` | yes | none |
+| `POST /api/v1/repos/{repo_id}/process`, `/index`, `/search`, `/ask`, `/learn` | yes | `REPO_RATE_LIMIT` |
 | `GET /api/v1/github/diff` | yes | `INGEST_RATE_LIMIT` |
 | `POST /api/v1/graph/entity`, `/edge`; `GET /api/v1/graph/traverse/{entity_id}` | yes | none |
 | `GET /api/v1/investigations`, `/{investigation_id}` | yes | none |
-| `POST /diagnose`, `POST /api/v1/diagnose` | no | none |
-| `POST /api/v1/retrieval/inspect`, `POST /api/v1/agent/investigate` | no | none |
+| `POST /diagnose`, `POST /api/v1/diagnose` | yes | none |
+| `POST /api/v1/retrieval/inspect`, `POST /api/v1/agent/investigate` | yes | none |
 
 Limits are per client address per 15 minutes. `REPO_RATE_LIMIT` (default 60) is one allowance
-shared by the four routes. Behind a proxy, or behind the Streamlit server, all users share one
+shared by the five routes. Behind a proxy, or behind the Streamlit server, all users share one
 address and therefore one allowance.
 
-**Before exposing the API publicly:** the routes marked "no" key are open. `/api/v1/diagnose`
-can call Gemini with the server's key, and hybrid or semantic `/search` calls the embedding API
-without a rate limit. Restrict them at the proxy.
+**Before exposing the API publicly:** set `INGEST_API_KEY`; every route that can spend Gemini
+quota or write data then needs it. The routes marked "no" key stay open (health, status, docs
+and the static UI). The diagnosis routes have no rate limit of their own beyond the key.
 
 ## Streamlit settings
 
@@ -143,4 +145,4 @@ Citation check: 80/80 valid citations accepted, 280/280 fabricated citations rej
 - On cross-file flow questions Recall@5 is 0.611 for both hybrid and multihop; context recall is
   0.722 and 0.944.
 
-See `docs/DEPLOYMENT.md` for Docker notes.
+See `docs/DEPLOYMENT.md` for Docker and single-URL Render deployment.

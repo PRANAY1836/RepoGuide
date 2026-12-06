@@ -11,7 +11,13 @@ from app.config import Settings
 from app.main import create_app
 
 KEY = "test-api-key"
-ROUTES = [("process", None), ("index", None), ("ask", {"question": "q"}), ("learn", None)]
+ROUTES = [
+    ("process", None),
+    ("index", None),
+    ("search", {"query": "q", "mode": "semantic"}),
+    ("ask", {"question": "q"}),
+    ("learn", None),
+]
 
 
 def make_client(tmp_path: Path, limit: int) -> TestClient:
@@ -41,6 +47,17 @@ def test_allowance_is_shared_and_other_routes_are_unaffected(tmp_path: Path) -> 
     assert client.post("/api/v1/repos/999/process", headers=headers).status_code == 404
     assert client.post("/api/v1/repos/999/learn", headers=headers).status_code == 429
     assert client.get("/api/v1/repos", headers=headers).status_code == 200
+
+
+def test_search_shares_the_allowance_in_every_mode(tmp_path: Path) -> None:
+    client = make_client(tmp_path, limit=3)
+    headers, url = {"X-API-Key": KEY}, "/api/v1/repos/999/search"
+    for mode in ("lexical", "hybrid"):
+        assert client.post(url, json={"query": "q", "mode": mode}, headers=headers).status_code == 404
+    assert client.post("/api/v1/repos/999/ask", json={"question": "q"}, headers=headers).status_code == 404
+    limited = client.post(url, json={"query": "q", "mode": "lexical"}, headers=headers)
+    assert limited.status_code == 429
+    assert limited.json()["error"]["code"] == "REPO_RATE_LIMITED"
 
 
 def test_unauthenticated_requests_use_no_allowance(tmp_path: Path) -> None:
