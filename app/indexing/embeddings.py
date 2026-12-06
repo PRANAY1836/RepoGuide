@@ -13,6 +13,7 @@ import numpy as np
 
 from app.config import Settings
 from app.errors import RepoGuideError
+from app.gemini_errors import gemini_error_detail
 from app.indexing.bm25 import tokenize
 
 logger = logging.getLogger(__name__)
@@ -147,8 +148,10 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
                 break
             self._sleep(2.0**attempt)
         if response.status_code != 200:
-            # The response body is deliberately not forwarded.
-            raise _failed(f"Gemini embedding API returned HTTP {response.status_code}.")
+            # Only Google's status/reason codes are forwarded, never the body itself.
+            detail = gemini_error_detail(response)
+            logger.warning("Gemini embedding API returned HTTP %s%s", response.status_code, detail)
+            raise _failed(f"Gemini embedding API returned HTTP {response.status_code}{detail}.")
         try:
             embeddings = response.json()["embeddings"]
             if len(embeddings) != len(texts):

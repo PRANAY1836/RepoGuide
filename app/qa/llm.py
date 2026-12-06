@@ -12,6 +12,7 @@ from collections.abc import Callable
 import httpx
 
 from app.errors import RepoGuideError
+from app.gemini_errors import gemini_error_detail
 from app.qa.models import RawAnswer
 
 logger = logging.getLogger(__name__)
@@ -154,6 +155,8 @@ class GeminiAnswerProvider(AnswerProvider):
                     break
                 self._sleep(2.0**attempt)
         if response.status_code != 200:
-            # The response body is deliberately not forwarded.
-            raise _error(f"Gemini API returned HTTP {response.status_code}.")
+            # Only Google's status/reason codes are forwarded, never the body itself.
+            detail = gemini_error_detail(response)
+            logger.warning("Gemini API returned HTTP %s%s", response.status_code, detail)
+            raise _error(f"Gemini API returned HTTP {response.status_code}{detail}.")
         return response

@@ -271,6 +271,66 @@ def test_provider_errors_are_sanitized(
     assert GEMINI_KEY not in f"{caught.value.message} {caught.value.details} {caplog.text}"
 
 
+def gemini_error(status: str, reason: str | None, message: str) -> dict[str, object]:
+    details = [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": reason}] if reason else []
+    return {"error": {"code": 400, "message": message, "status": status, "details": details}}
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected"),
+    [
+        (400, gemini_error("INVALID_ARGUMENT", "API_KEY_INVALID", f"bad key {GEMINI_KEY}"),
+         "HTTP 400 (API_KEY_INVALID: GEMINI_API_KEY was rejected by Google; check its value)."),
+        (404, gemini_error("NOT_FOUND", None, "models/x is not found"),
+         "HTTP 404 (NOT_FOUND: the configured Gemini model was not found; check GEMINI_MODEL)."),
+        (400, gemini_error("INVALID_ARGUMENT", "<b>evil</b>", GEMINI_KEY),
+         "HTTP 400 (INVALID_ARGUMENT)."),
+        (400, {"error": "not an object"}, "HTTP 400."),
+        (403, None, "HTTP 403."),
+    ],
+)
+def test_provider_reports_only_google_error_codes(
+    status: int, body: dict[str, object] | None, expected: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        if body is None:
+            return httpx.Response(status, text=f"<html>{GEMINI_KEY}</html>")
+        return httpx.Response(status, json=body)
+
+    with pytest.raises(RepoGuideError) as caught:
+        provider(handler).generate_answer("s", "u")
+    assert caught.value.message == f"Gemini API returned {expected}"
+    assert GEMINI_KEY not in f"{caught.value.message} {caplog.text}"
+    assert "evil" not in caught.value.message and "is not found" not in caught.value.message
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("", "not set"),
+        (f"  {GEMINI_KEY}\n", "length=22 starts='fak' sha256[:8]="),
+        (f'"{GEMINI_KEY}"', "WARNING: wrapped in quotes"),
+        (f"GEMINI_API_KEY={GEMINI_KEY}", "contains '='"),
+    ],
+)
+def test_key_fingerprint_never_contains_the_key(key: str, expected: str) -> None:
+    from app.gemini_errors import key_fingerprint
+
+    printed = key_fingerprint(key)
+    assert expected in printed and GEMINI_KEY not in printed
+
+
+def test_startup_logs_the_key_fingerprint(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    setup(tmp_path, process=False)
+    assert "GEMINI_API_KEY length=22 starts='fak'" in caplog.text
+    assert GEMINI_KEY not in caplog.text
+
+
 # ---------------------------------------------------------------- API end to end
 
 
