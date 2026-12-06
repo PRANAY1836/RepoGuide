@@ -42,7 +42,7 @@ export default function App() {
 
   const [chats, setChats] = useState<Record<string, ChatTurn[]>>({})
   const [composer, setComposer] = useState<ComposerState>({
-    draft: '', mode: 'hybrid', multihop: true, errorLog: '',
+    draft: '', mode: 'hybrid', multihop: true, generalContext: true, errorLog: '',
   })
   const [learning, setLearning] = useState<Record<string, LearningState>>({})
   const [diagnosis, setDiagnosis] = useState<DiagnosisState>({
@@ -169,6 +169,7 @@ export default function App() {
         error_log: composer.errorLog.trim().slice(-LIMITS.errorLog) || null,
         search_mode: composer.mode,
         enable_multihop: composer.multihop,
+        allow_general_knowledge: composer.generalContext,
       })
       settle({ result })
       setSelectedTurn((s) => ({ ...s, [target]: id }))

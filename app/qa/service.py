@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 
 from app.errors import RepoGuideError
@@ -21,6 +22,8 @@ from app.qa.multihop import (
     resolve_repo_relationships,
 )
 from app.qa.prompts import build_prompt
+
+logger = logging.getLogger(__name__)
 
 MAX_LOG_TERMS = 30
 MAX_LOG_TERM_CHARS = 600
@@ -58,7 +61,11 @@ def ask_repository(
     answer_provider: AnswerProvider,
     embedding_provider: EmbeddingProvider | None = None,
 ) -> AskResponse:
-    """Answer from one repository's retrieved chunks. No evidence means no model call."""
+    """Answer from one repository's retrieved chunks.
+
+    Only verified citations ever support the answer. With no evidence the model is called only
+    for optional general context, and the answer stays "insufficient_evidence" with no citations.
+    """
     repo = repo_store.get_repo(repo_id)
     if repo is None:
         raise RepoGuideError("Repository not found.", code="REPOSITORY_NOT_FOUND", status_code=404)
@@ -111,6 +118,7 @@ def ask_repository(
         model_name: str,
         citations: list | None = None,
         dropped: int = 0,
+        general_context: str = "",
     ) -> AskResponse:
         citations = citations or []
         return AskResponse(
@@ -127,15 +135,32 @@ def ask_repository(
             search_mode=request.search_mode,
             retrieval_queries=queries,
             multihop_applied=applied,
+            general_context=general_context if request.allow_general_knowledge else "",
         )
 
     prompt = build_prompt(request, hits)
     if not prompt.shown:
+        gaps = ["Retrieval returned no usable evidence. Try other terms or remove filters."]
+        model_name = answer_provider.model_name
+        general = ""
+        if request.allow_general_knowledge and answer_provider.is_configured:
+            # Only general_context is taken from this reply: the answer text is fixed below and
+            # any citations are discarded, because there is nothing they could cite.
+            try:
+                raw = answer_provider.generate_answer(prompt.system, prompt.user)
+            except RepoGuideError as exc:
+                logger.warning("General context unavailable: %s", exc.code)
+                gaps.append(f"General technical context was unavailable: {exc.message}")
+            else:
+                general = raw.general_context
+                if general:
+                    model_name = raw.model_version or model_name
         return respond(
             "No matching code or documentation was found, so this question cannot be answered "
             "from the repository.",
-            ["Retrieval returned no usable evidence. Try other terms or remove filters."],
-            answer_provider.model_name,
+            gaps,
+            model_name,
+            general_context=general,
         )
 
     raw = answer_provider.generate_answer(prompt.system, prompt.user)
@@ -149,6 +174,12 @@ def ask_repository(
         gaps.append(f"{prompt.truncated} retrieved chunk(s) were truncated to fit the prompt.")
     if not verified:
         gaps.append("No citation could be verified; treat the answer as unsupported.")
+    answer = raw.answer or "The retrieved repository evidence does not answer this question."
     return respond(
-        raw.answer, gaps, raw.model_version or answer_provider.model_name, verified, dropped
+        answer,
+        gaps,
+        raw.model_version or answer_provider.model_name,
+        verified,
+        dropped,
+        general_context=raw.general_context,
     )

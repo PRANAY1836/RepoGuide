@@ -30,6 +30,11 @@ class AnswerProvider(ABC):
     @abstractmethod
     def generate_answer(self, system_prompt: str, user_prompt: str) -> RawAnswer: ...
 
+    @property
+    def is_configured(self) -> bool:
+        """Whether generate_answer can be attempted at all (e.g. an API key is set)."""
+        return True
+
 
 def _error(message: str, code: str = "ANSWER_FAILED") -> RepoGuideError:
     return RepoGuideError(message, code=code, status_code=503)
@@ -52,16 +57,21 @@ def parse_answer(text: str) -> RawAnswer:
         if not isinstance(data, dict):
             continue
         answer = data.get("answer")
-        if not isinstance(answer, str) or not answer.strip():
+        general = data.get("general_context")
+        general = general.strip() if isinstance(general, str) else ""
+        answer = answer.strip() if isinstance(answer, str) else ""
+        # General context alone is usable: the caller supplies the repository answer then.
+        if not answer and not general:
             continue
         citations = data.get("citations")
         gaps = data.get("gaps_and_uncertainty")
         if isinstance(gaps, str):
             gaps = [gaps]
-        known = {"answer", "citations", "gaps_and_uncertainty"}
+        known = {"answer", "citations", "gaps_and_uncertainty", "general_context"}
         return RawAnswer(
             extra={k: v for k, v in data.items() if k not in known},
-            answer=answer.strip(),
+            answer=answer,
+            general_context=general,
             citations=citations if isinstance(citations, list) else [],
             gaps_and_uncertainty=[
                 g.strip() for g in gaps or [] if isinstance(g, str) and g.strip()
@@ -95,6 +105,10 @@ class GeminiAnswerProvider(AnswerProvider):
     @property
     def model_name(self) -> str:
         return self._model
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self._api_key) and bool(_MODEL_NAME.fullmatch(self._model))
 
     def generate_answer(self, system_prompt: str, user_prompt: str) -> RawAnswer:
         # Checked here, not in __init__, so repository and index errors are reported first.

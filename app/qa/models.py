@@ -26,6 +26,8 @@ class AskRequest(BaseModel):
     language: str | None = Field(default=None, max_length=50)
     file_path_prefix: str | None = Field(default=None, max_length=1000)
     enable_multihop: bool = True
+    # Lets the model add clearly separated general background (never cited, never repo facts).
+    allow_general_knowledge: bool = True
 
     @field_validator("error_log")
     @classmethod
@@ -59,6 +61,7 @@ class RawAnswer(BaseModel):
     answer: str
     citations: list[object] = Field(default_factory=list)
     gaps_and_uncertainty: list[str] = Field(default_factory=list)
+    general_context: str = ""  # general knowledge outside the repository; never verified
     model_version: str | None = None  # the model the API says actually answered
     extra: dict[str, object] = Field(default_factory=dict)  # other keys of the JSON reply
 
@@ -102,6 +105,9 @@ class AskResponse(BaseModel):
     search_mode: SearchMode
     retrieval_queries: list[str] = Field(default_factory=list)
     multihop_applied: bool = False
+    # General technical background from the model, not from the repository. It carries no
+    # citations and never affects grounding_status. Empty unless allow_general_knowledge.
+    general_context: str = ""
 
 
 class DirectorySummary(BaseModel):

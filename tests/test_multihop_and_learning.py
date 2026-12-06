@@ -278,6 +278,7 @@ def test_follow_up_retrieves_the_tests(tmp_path: Path, provider: FakeProvider) -
     plain = ask(
         client, repo_id, "and how is it tested?",
         conversation_history=history, enable_multihop=False,
+        allow_general_knowledge=False,  # nothing is retrieved, so keep the model out of it
     )
     assert "tests/test_auth_service.py" not in evidence(plain)
 

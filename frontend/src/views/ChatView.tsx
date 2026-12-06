@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Plus, ShieldCheck, X } from 'lucide-react'
+import { ArrowUp, BookOpen, Plus, ShieldCheck, X } from 'lucide-react'
 import { LIMITS, type AskResponse, type Repo, type SearchMode } from '../api/client'
 import RichText from '../components/RichText'
 import { CitationPill, ErrorBox, Gaps, GroundingBadge, Spinner } from '../components/ui'
@@ -16,7 +16,35 @@ export interface ComposerState {
   draft: string
   mode: SearchMode
   multihop: boolean
+  generalContext: boolean
   errorLog: string
+}
+
+function Toggle({ label, title, on, onChange }: { label: string; title: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} title={title} onClick={() => onChange(!on)} className="chip gap-gutter-sm border-outline bg-surface-panel px-2 py-1 text-label-sm hover:bg-surface-hover">
+      {label}
+      <span className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 ${on ? 'justify-end bg-primary' : 'justify-start bg-outline-strong'}`}>
+        <span className="h-3 w-3 rounded-full bg-on-primary" />
+      </span>
+    </button>
+  )
+}
+
+/** Model-written background that is not from the repository; rendered as plain, escaped text. */
+function GeneralContext({ text }: { text: string }) {
+  return (
+    <section aria-label="General technical context" className="flex items-start gap-gutter-md rounded-md border border-dashed border-outline bg-surface-panel p-gutter-md">
+      <BookOpen size={16} className="mt-0.5 shrink-0 text-on-surface-subtle" aria-hidden="true" />
+      <div className="flex min-w-0 flex-col gap-1">
+        <span className="text-label-md text-on-surface-muted">General Technical Context (Outside Repository)</span>
+        <p className="whitespace-pre-wrap break-words text-body-sm text-on-surface-panel">{text}</p>
+        <span className="text-label-sm text-on-surface-subtle">
+          General knowledge from the model. Not verified against this repository and carries no citations.
+        </span>
+      </div>
+    </section>
+  )
 }
 
 function Answer({
@@ -60,6 +88,7 @@ function Answer({
           ))}
         </div>
       )}
+      {result.general_context?.trim() && <GeneralContext text={result.general_context.trim()} />}
       <Gaps items={result.gaps_and_uncertainty} />
     </article>
   )
@@ -163,12 +192,8 @@ export default function ChatView({
                   <option value="semantic">Semantic</option>
                 </select>
               </label>
-              <button type="button" role="switch" aria-checked={composer.multihop} onClick={() => onComposer({ multihop: !composer.multihop })} className="chip gap-gutter-sm border-outline bg-surface-panel px-2 py-1 text-label-sm hover:bg-surface-hover">
-                Multi-hop
-                <span className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 ${composer.multihop ? 'justify-end bg-primary' : 'justify-start bg-outline-strong'}`}>
-                  <span className="h-3 w-3 rounded-full bg-on-primary" />
-                </span>
-              </button>
+              <Toggle label="Multi-hop" title="Follow imports and split compound questions" on={composer.multihop} onChange={(multihop) => onComposer({ multihop })} />
+              <Toggle label="General Context" title="Allow general technical background, shown apart from the cited repository answer" on={composer.generalContext} onChange={(generalContext) => onComposer({ generalContext })} />
               <button type="button" aria-expanded={logOpen} onClick={() => setLogOpen(!logOpen)} className="chip border-outline bg-surface-panel px-2 py-1 text-label-sm text-on-surface-muted hover:bg-surface-hover hover:text-on-surface">
                 {logOpen ? <X size={12} /> : <Plus size={12} />}
                 {composer.errorLog.trim() ? 'Error Log attached' : 'Attach Error Log'}

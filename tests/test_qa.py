@@ -23,7 +23,14 @@ from app.processing.store import ProcessingStore
 from app.qa.citations import grounding_status, verify_citations
 from app.qa.llm import GeminiAnswerProvider, parse_answer
 from app.qa.models import AskRequest, ConversationTurn
-from app.qa.prompts import MAX_CHUNK_CHARS, MAX_EVIDENCE_CHARS, build_prompt
+from app.qa.prompts import (
+    GENERAL_KNOWLEDGE_SYSTEM_PROMPT,
+    MAX_CHUNK_CHARS,
+    MAX_EVIDENCE_CHARS,
+    NO_EVIDENCE_NOTE,
+    SYSTEM_PROMPT,
+    build_prompt,
+)
 from app.qa.service import error_log_terms
 
 KEY = "test-api-key"
@@ -144,6 +151,22 @@ def test_prompt_is_capped_and_only_shown_lines_are_citable() -> None:
     assert verify_citations([unseen], prompt.shown, repo_id=1, commit_sha=SHA) == ([], 1)
 
 
+def test_prompt_mode_follows_allow_general_knowledge() -> None:
+    general = build_prompt(AskRequest(question="q"), [hit()])
+    strict = build_prompt(AskRequest(question="q", allow_general_knowledge=False), [hit()])
+    assert general.system == GENERAL_KNOWLEDGE_SYSTEM_PROMPT
+    assert strict.system == SYSTEM_PROMPT
+    for system in (general.system, strict.system):
+        assert '"general_context": str' in system and "Support every claim" in system
+    assert "must NEVER describe this repository" in general.system
+    assert 'must always be the empty string ""' in strict.system
+    assert "general_context\" may hold" not in strict.system
+    assert NO_EVIDENCE_NOTE not in general.user
+    empty = build_prompt(AskRequest(question="q"), [])
+    assert NO_EVIDENCE_NOTE in empty.user and "<untrusted-chunk" not in empty.user
+    assert empty.shown == []
+
+
 def test_error_log_terms_are_concise_code_like_tokens() -> None:
     log = (
         "2026-12-06 INFO starting the build now\n"
@@ -178,10 +201,26 @@ def provider(handler: Callable, key: str = GEMINI_KEY) -> GeminiAnswerProvider:
     ],
 )
 def test_parse_answer_accepts_plain_and_fenced_json(text: str) -> None:
-    assert parse_answer(text).answer == "ok"
+    parsed = parse_answer(text)
+    assert parsed.answer == "ok" and parsed.general_context == ""
+    assert "general_context" not in parsed.extra
 
 
-@pytest.mark.parametrize("text", ["", "nonsense", "[1]", '{"citations": []}', '{"answer": " "}'])
+def test_parse_answer_reads_general_context() -> None:
+    both = parse_answer('{"answer": "ok", "general_context": "  TF-IDF is a weighting.  "}')
+    assert (both.answer, both.general_context) == ("ok", "TF-IDF is a weighting.")
+    alone = parse_answer('{"answer": "", "general_context": "Background."}')
+    assert (alone.answer, alone.general_context) == ("", "Background.")
+    assert parse_answer('{"answer": "ok", "general_context": 5}').general_context == ""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "", "nonsense", "[1]", '{"citations": []}', '{"answer": " "}',
+        '{"answer": " ", "general_context": "  "}', '{"general_context": 7}',
+    ],
+)
 def test_parse_answer_rejects_unusable_text(text: str) -> None:
     with pytest.raises(RepoGuideError) as caught:
         parse_answer(text)
@@ -236,23 +275,41 @@ class FakeGemini:
         self.requests: list[httpx.Request] = []
         self.citation_overrides: dict[str, object] = {}
         self.gaps: list[str] = []
+        self.general_context = ""
+        self.answer: str | None = None  # overrides the answer text when set
+        self.cite = True
+        self.status = 200
 
     @property
     def prompt(self) -> str:
         return json.loads(self.requests[-1].content)["contents"][0]["parts"][0]["text"]
 
+    @property
+    def system(self) -> str:
+        return json.loads(self.requests[-1].content)["systemInstruction"]["parts"][0]["text"]
+
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        if self.status != 200:
+            return httpx.Response(self.status)
         blocks = re.findall(r"<untrusted-chunk-\w+>\n(.*?)\n</untrusted-chunk-", self.prompt, re.DOTALL)
-        block = next(b for b in blocks if QUOTE in b)
-        line = int(re.search(rf"L(\d+): +{re.escape(QUOTE)}", block).group(1))
-        cited = {
-            "chunk_id": re.search(r"chunk_id: (\w+)", block).group(1),
-            "file_path": "src/auth.py", "start_line": line, "end_line": line, "quote": QUOTE,
-            **self.citation_overrides,
-        }
-        answer = {"answer": "It compares hashes.", "citations": [cited],
-                  "gaps_and_uncertainty": self.gaps}
+        block = next((b for b in blocks if QUOTE in b), None)
+        if block is None:
+            # Nothing to cite: a misbehaving model still makes one up.
+            cited = {"chunk_id": "made-up", "file_path": "src/auth.py", "start_line": 3,
+                     "end_line": 3, "quote": QUOTE}
+            text = "The repository is not covered by the evidence."
+        else:
+            line = int(re.search(rf"L(\d+): +{re.escape(QUOTE)}", block).group(1))
+            cited = {
+                "chunk_id": re.search(r"chunk_id: (\w+)", block).group(1),
+                "file_path": "src/auth.py", "start_line": line, "end_line": line, "quote": QUOTE,
+                **self.citation_overrides,
+            }
+            text = "It compares hashes."
+        answer = {"answer": text if self.answer is None else self.answer,
+                  "citations": [cited] if self.cite else [], "gaps_and_uncertainty": self.gaps,
+                  "general_context": self.general_context}
         return httpx.Response(
             200, json=gemini_body(json.dumps(answer), modelVersion="gemini-served-1")
         )
@@ -305,7 +362,7 @@ def test_end_to_end_grounded_answer(
     assert body["grounding_status"] == "grounded"
     assert body["answer"] == "It compares hashes." and body["dropped_citations_count"] == 0
     assert body["commit_sha"] == SHA and body["search_mode"] == "hybrid"
-    assert body["model_name"] == "gemini-served-1"
+    assert body["model_name"] == "gemini-served-1" and body["general_context"] == ""
     [cited] = body["verified_citations"]
     assert cited["commit_sha"] == SHA and cited["quote"] == QUOTE
     assert cited["symbol_name"] == "AuthService.verify_password"
@@ -352,16 +409,103 @@ def test_api_gaps_make_the_answer_partially_grounded(tmp_path: Path, fake: FakeG
     assert body["gaps_and_uncertainty"] == fake.gaps
 
 
-def test_no_evidence_means_no_model_call(tmp_path: Path, fake: FakeGemini) -> None:
-    client, url = setup(tmp_path, index=False)
-    for request in (
-        {"question": "zzzqqq", "search_mode": "lexical"},
-        {**QUESTION, "search_mode": "lexical", "language": "go"},
-    ):
-        body = client.post(url, json=request).json()
+NO_MATCH = (
+    {"question": "zzzqqq", "search_mode": "lexical"},
+    {**QUESTION, "search_mode": "lexical", "language": "go"},
+)
+TFIDF = "TF-IDF stands for term frequency-inverse document frequency."
+
+
+@pytest.mark.parametrize("gemini_key", [GEMINI_KEY, ""])
+def test_strict_mode_without_evidence_makes_no_model_call(
+    tmp_path: Path, fake: FakeGemini, gemini_key: str
+) -> None:
+    client, url = setup(tmp_path, index=False, gemini_key=gemini_key)
+    fake.general_context = TFIDF
+    for request in NO_MATCH:
+        response = client.post(url, json={**request, "allow_general_knowledge": False})
+        body = response.json()
+        assert response.status_code == 200
         assert body["grounding_status"] == "insufficient_evidence"
         assert body["retrieved_evidence"] == [] and body["model_name"] == "gemini-test"
+        assert body["verified_citations"] == [] and body["general_context"] == ""
     assert fake.requests == []
+
+
+def test_general_knowledge_without_evidence_stays_ungrounded(
+    tmp_path: Path, fake: FakeGemini
+) -> None:
+    client, url = setup(tmp_path, index=False)
+    fake.general_context = TFIDF
+    for request in NO_MATCH:
+        body = client.post(url, json=request).json()  # allow_general_knowledge defaults on
+        assert body["general_context"] == TFIDF
+        assert body["grounding_status"] == "insufficient_evidence"
+        # The model's own answer and its made-up citation are discarded.
+        assert body["verified_citations"] == [] and body["dropped_citations_count"] == 0
+        assert body["answer"].startswith("No matching code or documentation was found")
+        assert body["retrieved_evidence"] == [] and body["model_name"] == "gemini-served-1"
+        assert fake.system == GENERAL_KNOWLEDGE_SYSTEM_PROMPT
+        assert NO_EVIDENCE_NOTE in fake.prompt and "<untrusted-chunk" not in fake.prompt
+    assert len(fake.requests) == len(NO_MATCH)
+
+
+def test_general_knowledge_without_evidence_degrades_gracefully(
+    tmp_path: Path, fake: FakeGemini
+) -> None:
+    # No key: no call and no 503, exactly as before general knowledge existed.
+    client, url = setup(tmp_path, index=False, gemini_key="")
+    body = client.post(url, json=NO_MATCH[0]).json()
+    assert body["general_context"] == "" and fake.requests == []
+    assert body["grounding_status"] == "insufficient_evidence"
+    # Upstream failure: still a 200 with the usual no-evidence answer and a sanitized gap.
+    client, url = setup(tmp_path / "down", index=False)
+    fake.status = 500
+    response = client.post(url, json=NO_MATCH[0])
+    body = response.json()
+    assert response.status_code == 200 and body["general_context"] == ""
+    assert body["verified_citations"] == [] and body["model_name"] == "gemini-test"
+    assert any("HTTP 500" in gap for gap in body["gaps_and_uncertainty"])
+    assert GEMINI_KEY not in json.dumps(body)
+
+
+def test_general_context_is_kept_apart_from_a_grounded_answer(
+    tmp_path: Path, fake: FakeGemini
+) -> None:
+    client, url = setup(tmp_path)
+    fake.general_context = TFIDF
+    body = client.post(url, json=QUESTION).json()
+    assert body["grounding_status"] == "grounded"
+    assert body["answer"] == "It compares hashes." and len(body["verified_citations"]) == 1
+    assert body["general_context"] == TFIDF and TFIDF not in body["answer"]
+    assert fake.system == GENERAL_KNOWLEDGE_SYSTEM_PROMPT
+
+
+def test_general_context_never_rescues_bad_citations(tmp_path: Path, fake: FakeGemini) -> None:
+    client, url = setup(tmp_path)
+    fake.general_context = TFIDF
+    fake.citation_overrides = {"file_path": "src/fake.py"}
+    body = client.post(url, json=QUESTION).json()
+    assert body["verified_citations"] == [] and body["dropped_citations_count"] == 1
+    assert body["grounding_status"] == "insufficient_evidence"
+    assert body["general_context"] == TFIDF
+
+
+def test_strict_mode_discards_general_context(tmp_path: Path, fake: FakeGemini) -> None:
+    client, url = setup(tmp_path)
+    fake.general_context = TFIDF  # the model ignores the rule; the service does not
+    body = client.post(url, json={**QUESTION, "allow_general_knowledge": False}).json()
+    assert body["grounding_status"] == "grounded" and body["general_context"] == ""
+    assert fake.system == SYSTEM_PROMPT
+
+
+def test_general_context_only_reply_gets_a_plain_answer(tmp_path: Path, fake: FakeGemini) -> None:
+    client, url = setup(tmp_path)
+    fake.answer, fake.cite, fake.general_context = "", False, TFIDF
+    body = client.post(url, json=QUESTION).json()
+    assert body["answer"] == "The retrieved repository evidence does not answer this question."
+    assert body["general_context"] == TFIDF and body["verified_citations"] == []
+    assert body["grounding_status"] == "insufficient_evidence"
 
 
 def test_error_log_history_and_lexical_mode(tmp_path: Path, fake: FakeGemini) -> None:
@@ -392,6 +536,7 @@ def test_error_log_history_and_lexical_mode(tmp_path: Path, fake: FakeGemini) ->
         {**QUESTION, "error_log": "x" * 16_001},
         {**QUESTION, "conversation_history": [{"role": "system", "content": "x"}]},
         {**QUESTION, "conversation_history": [{"role": "user", "content": "x"}] * 11},
+        {**QUESTION, "allow_general_knowledge": "maybe"},
     ],
 )
 def test_api_validation(tmp_path: Path, fake: FakeGemini, bad: dict[str, object]) -> None:

@@ -69,6 +69,8 @@ export interface AskRequest {
   language?: string | null
   file_path_prefix?: string | null
   enable_multihop?: boolean
+  /** Lets the model add general background, kept apart from the cited repository answer. */
+  allow_general_knowledge?: boolean
 }
 
 export interface VerifiedCitation {
@@ -110,6 +112,8 @@ export interface AskResponse {
   search_mode: SearchMode
   retrieval_queries: string[]
   multihop_applied: boolean
+  /** General technical background from the model, not the repository: never cited. */
+  general_context?: string
 }
 
 export interface LearnResponse {
