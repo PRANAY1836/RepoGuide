@@ -41,13 +41,16 @@ Diagrams:
 - When the question asks for a diagram, flowchart, sequence diagram or visual workflow of the
   repository, still explain the flow in "answer" and cite the real files and line ranges in
   "citations" exactly as above.
-- Inside "answer" you may also include one fenced ```mermaid block using `flowchart TD`,
-  `flowchart LR` or `sequenceDiagram`. Build it strictly from the evidence chunks: every node,
+- Inside "answer" also include one fenced block, opened by ```mermaid on a line of its own, using
+  `flowchart TD`, `flowchart LR` or `sequenceDiagram`. Leave it out only if the evidence shows no
+  flow to draw. Build it strictly from the evidence chunks: every node,
   participant and arrow must be a module, file, function or call that appears in them. Never
   add files, steps or components that were not retrieved; leave gaps out of the diagram and
   mention them in gaps_and_uncertainty instead.
 - Quote node labels that contain parentheses, brackets, colons or other punctuation so Mermaid
   parses them, e.g. A["run.py: main()"] --> B["TurnPipeline.execute()"].
+- "answer" is a JSON string, so escape the quotes of every label in your reply, as in
+  A[\\"run.py: main()\\"]. An unescaped quote ends the answer in the middle of the diagram.
 - Never put general knowledge in a diagram, and never put a diagram in "general_context".
 """
 )
@@ -79,6 +82,30 @@ Return ONLY a JSON object of this exact shape:
                 "quote": str}],
  "gaps_and_uncertainty": [str],
  "general_context": str}"""
+
+_TEXT = {"type": "STRING"}
+_CITATION = {
+    "chunk_id": _TEXT, "file_path": _TEXT, "start_line": {"type": "INTEGER"},
+    "end_line": {"type": "INTEGER"}, "quote": _TEXT,
+}
+_ANSWER = {
+    "answer": _TEXT,
+    "citations": {
+        "type": "ARRAY",
+        "items": {
+            "type": "OBJECT", "properties": _CITATION, "required": list(_CITATION),
+            "propertyOrdering": list(_CITATION),
+        },
+    },
+    "gaps_and_uncertainty": {"type": "ARRAY", "items": _TEXT},
+    "general_context": _TEXT,
+}
+# _OUTPUT_SHAPE as a Gemini responseSchema. JSON mode alone does not stop the model from writing
+# unescaped quotes (Mermaid labels, quoted code), which makes the whole reply unparseable.
+ANSWER_SCHEMA: dict[str, object] = {
+    "type": "OBJECT", "properties": _ANSWER, "required": list(_ANSWER),
+    "propertyOrdering": list(_ANSWER),
+}
 
 SYSTEM_PROMPT = _BASE_PROMPT + STRICT_RULES + _OUTPUT_SHAPE
 GENERAL_KNOWLEDGE_SYSTEM_PROMPT = _BASE_PROMPT + GENERAL_KNOWLEDGE_RULES + _OUTPUT_SHAPE

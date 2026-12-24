@@ -50,6 +50,11 @@ def key_fingerprint(key: str) -> str:
     return f"length={len(trimmed)} starts={trimmed[:3]!r} sha256[:8]={digest}{note}"
 
 
+def gemini_code(value: object) -> str:
+    """One of Google's machine-readable codes (e.g. ``MAX_TOKENS``), or ``"unknown"``."""
+    return value if isinstance(value, str) and _CODE.fullmatch(value) else "unknown"
+
+
 def gemini_error_detail(response: httpx.Response) -> str:
     """A suffix such as `` (API_KEY_INVALID: GEMINI_API_KEY was rejected ...)``, or ``""``."""
     try:

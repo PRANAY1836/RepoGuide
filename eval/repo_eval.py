@@ -55,7 +55,9 @@ class _NoModel(AnswerProvider):
     def model_name(self) -> str:
         return "none"
 
-    def generate_answer(self, system_prompt: str, user_prompt: str) -> RawAnswer:
+    def generate_answer(
+        self, system_prompt: str, user_prompt: str, response_schema: object = None
+    ) -> RawAnswer:
         return RawAnswer(answer="not evaluated")
 
 

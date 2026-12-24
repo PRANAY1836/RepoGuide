@@ -21,7 +21,7 @@ from app.qa.multihop import (
     fuse_hit_lists,
     resolve_repo_relationships,
 )
-from app.qa.prompts import build_prompt
+from app.qa.prompts import ANSWER_SCHEMA, build_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +157,7 @@ def ask_repository(
             # Only general_context is taken from this reply: the answer text is fixed below and
             # any citations are discarded, because there is nothing they could cite.
             try:
-                raw = answer_provider.generate_answer(prompt.system, prompt.user)
+                raw = answer_provider.generate_answer(prompt.system, prompt.user, ANSWER_SCHEMA)
             except RepoGuideError as exc:
                 logger.warning("General context unavailable: %s", exc.code)
                 gaps.append(f"General technical context was unavailable: {exc.message}")
@@ -177,7 +177,7 @@ def ask_repository(
             model_name,
         )
 
-    raw = answer_provider.generate_answer(prompt.system, prompt.user)
+    raw = answer_provider.generate_answer(prompt.system, prompt.user, ANSWER_SCHEMA)
     verified, dropped = verify_citations(
         raw.citations, prompt.shown, repo_id=repo_id, commit_sha=commit_sha
     )

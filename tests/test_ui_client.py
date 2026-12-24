@@ -37,7 +37,9 @@ class FakeProvider(AnswerProvider):
     def model_name(self) -> str:
         return "fake-model"
 
-    def generate_answer(self, system_prompt: str, user_prompt: str) -> RawAnswer:
+    def generate_answer(
+        self, system_prompt: str, user_prompt: str, response_schema: object = None
+    ) -> RawAnswer:
         self.prompts.append(user_prompt)
         block = re.search(
             r"chunk_id: (\w+)\nfile_path: (\".*?\")\n.*?\nL(\d+): ([^\n]+)", user_prompt, re.DOTALL

@@ -89,7 +89,9 @@ class FakeProvider(AnswerProvider):
     def model_name(self) -> str:
         return "fake-model"
 
-    def generate_answer(self, system_prompt: str, user_prompt: str) -> RawAnswer:
+    def generate_answer(
+        self, system_prompt: str, user_prompt: str, response_schema: object = None
+    ) -> RawAnswer:
         self.prompts.append((system_prompt, user_prompt))
         block = re.search(r"chunk_id: (\w+)\nfile_path: (\".*?\")\n.*?\nL(\d+): ([^\n]+)",
                           user_prompt, re.DOTALL)
@@ -403,7 +405,9 @@ def test_learn_missing_key_and_upstream_failure_are_503(
     assert response.json()["error"]["code"] == "ANSWER_NOT_CONFIGURED"
 
     class Failing(FakeProvider):
-        def generate_answer(self, system_prompt: str, user_prompt: str) -> RawAnswer:
+        def generate_answer(
+            self, system_prompt: str, user_prompt: str, response_schema: object = None
+        ) -> RawAnswer:
             raise RepoGuideError("down", code="ANSWER_FAILED", status_code=503)
 
     monkeypatch.setattr(main, "GeminiAnswerProvider", lambda _k, _m: Failing())

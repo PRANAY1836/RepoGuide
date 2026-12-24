@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FolderGit2, X } from 'lucide-react'
+import { FolderGit2, PanelLeft, ShieldCheck, X } from 'lucide-react'
 import { ApiError, LIMITS, api, describeError, type ConversationTurn, type Repo } from './api/client'
 import ConnectModal from './components/ConnectModal'
+import Drawer from './components/Drawer'
 import EvidenceInspector, { type EvidenceTab, type Focus } from './components/EvidenceInspector'
 import SettingsModal from './components/SettingsModal'
 import Sidebar, { type RepoState } from './components/Sidebar'
@@ -19,6 +20,10 @@ const NOTICE_STYLE: Record<Notice['level'], string> = {
   warning: 'border-warning-border bg-warning text-on-warning',
   error: 'border-outline bg-error text-on-error',
 }
+
+// Tailwind's lg and xl: the sidebar, then the evidence pane, become slide-over drawers below them.
+const SIDEBAR_INLINE = '(min-width: 1024px)'
+const EVIDENCE_INLINE = '(min-width: 1280px)'
 
 /** Chats and learning paths belong to one stored snapshot. */
 const scopeOf = (repo: Repo) => `${repo.repo_id}:${repo.commit_sha}`
@@ -39,6 +44,7 @@ export default function App() {
   const [busy, setBusy] = useState<Record<number, 'process' | 'index' | 'delete'>>({})
   const [notices, setNotices] = useState<Notice[]>([])
   const [modal, setModal] = useState<'connect' | 'settings' | null>(null)
+  const [drawer, setDrawer] = useState<'sidebar' | 'evidence' | null>(null)
   const [tab, setTab] = useState<Tab>('chat')
 
   const [chats, setChats] = useState<Record<string, ChatTurn[]>>({})
@@ -105,6 +111,14 @@ export default function App() {
   useEffect(() => {
     if (online !== null) void refreshRepos()
   }, [online, refreshRepos])
+
+  // A drawer left open would otherwise reappear when the window is narrowed again.
+  useEffect(() => {
+    const queries = [SIDEBAR_INLINE, EVIDENCE_INLINE].map((query) => window.matchMedia(query))
+    const close = () => setDrawer(null)
+    queries.forEach((query) => query.addEventListener('change', close))
+    return () => queries.forEach((query) => query.removeEventListener('change', close))
+  }, [])
 
   // ------------------------------------------------------------ repository actions
 
@@ -231,12 +245,20 @@ export default function App() {
     return null
   }, [answer, learned, diagnosed])
 
+  const showEvidence = () => {
+    if (!window.matchMedia(EVIDENCE_INLINE).matches) setDrawer('evidence')
+  }
+
   const cite = (index: number) => {
+    showEvidence()
     setEvidenceTab('citations')
     setFocus({ key: citationKey(index), nonce: nextId() })
   }
 
   const showTurn = (turnId: number) => setSelectedTurn((s) => ({ ...s, [scope]: turnId }))
+
+  // The connection status and list errors live in the sidebar, which may be a closed drawer.
+  const sidebarAlert = online === false || reposError !== null
 
   const needsRepo = (
     <div className="flex flex-1 flex-col items-center justify-center gap-gutter-md p-gutter-xl text-center">
@@ -248,41 +270,69 @@ export default function App() {
   )
 
   return (
-    <div className="grid h-full min-w-[1100px] grid-cols-[260px_minmax(0,1fr)_380px] grid-rows-[minmax(0,1fr)]">
-      <Sidebar
-        online={online}
-        publicDemo={publicDemo}
-        repos={repos}
-        reposError={reposError}
-        activeId={activeId}
-        states={states}
-        busy={busy}
-        onSelect={(id) => { setActiveId(id); setFocus(null) }}
-        onDelete={deleteRepo}
-        onProcess={() => void runStep('process')}
-        onIndex={() => void runStep('index')}
-        onConnect={() => setModal('connect')}
-        onSettings={() => setModal('settings')}
-      />
+    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_380px]">
+      <Drawer side="left" label="Repositories" open={drawer === 'sidebar'} onClose={() => setDrawer(null)}>
+        <Sidebar
+          online={online}
+          publicDemo={publicDemo}
+          repos={repos}
+          reposError={reposError}
+          activeId={activeId}
+          states={states}
+          busy={busy}
+          onSelect={(id) => { setActiveId(id); setFocus(null); setDrawer(null) }}
+          onDelete={deleteRepo}
+          onProcess={() => void runStep('process')}
+          onIndex={() => void runStep('index')}
+          onConnect={() => { setDrawer(null); setModal('connect') }}
+          onSettings={() => { setDrawer(null); setModal('settings') }}
+          onClose={() => setDrawer(null)}
+        />
+      </Drawer>
 
       <main className="flex min-h-0 min-w-0 flex-col">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-gutter-md border-b border-outline bg-surface-panel px-gutter-lg">
-          <div className="flex min-w-0 items-center gap-gutter-sm">
+        <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-gutter-sm border-b border-outline bg-surface-panel px-gutter-md py-gutter-sm sm:h-12 sm:flex-nowrap sm:gap-gutter-md sm:py-0 lg:px-gutter-lg">
+          <button
+            type="button"
+            aria-label={sidebarAlert ? 'Open repositories (needs attention)' : 'Open repositories'}
+            title="Repositories"
+            aria-expanded={drawer === 'sidebar'}
+            onClick={() => setDrawer('sidebar')}
+            className="btn-secondary relative h-8 w-8 shrink-0 !p-0 lg:hidden"
+          >
+            <PanelLeft size={15} />
+            {sidebarAlert && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-on-error" />}
+          </button>
+          <div className="flex min-w-0 flex-1 items-center gap-gutter-sm">
             <FolderGit2 size={14} className="shrink-0 text-on-surface-subtle" aria-hidden="true" />
             <span className="truncate font-mono text-mono-sm tabular-nums">
               {repo ? `${repo.slug} @ ${repo.commit_sha.slice(0, 8)}` : 'No repository selected'}
             </span>
           </div>
-          <Segmented<Tab>
-            label="Workspace modes"
-            value={tab}
-            onChange={(next) => { setTab(next); setFocus(null) }}
-            options={[
-              { id: 'chat', label: 'Chat' },
-              { id: 'learning', label: 'Learning Mode' },
-              { id: 'ci', label: 'CI Diagnosis' },
-            ]}
-          />
+          <div className="order-last flex w-full justify-center sm:order-none sm:w-auto sm:shrink-0">
+            <Segmented<Tab>
+              label="Workspace modes"
+              value={tab}
+              onChange={(next) => { setTab(next); setFocus(null) }}
+              options={[
+                { id: 'chat', label: 'Chat' },
+                { id: 'learning', label: 'Learning Mode' },
+                { id: 'ci', label: 'CI Diagnosis' },
+              ]}
+            />
+          </div>
+          <button
+            type="button"
+            aria-label="Open evidence"
+            title="Evidence Inspector"
+            aria-expanded={drawer === 'evidence'}
+            onClick={() => setDrawer('evidence')}
+            className="btn-secondary h-8 shrink-0 !px-2 xl:hidden"
+          >
+            <ShieldCheck size={15} aria-hidden="true" />
+            <span className="hidden md:inline">Evidence</span>
+            {evidence && <span className="font-mono text-mono-xs tabular-nums">{evidence.citations.length}</span>}
+          </button>
         </header>
 
         {notices.map((notice) => (
@@ -306,7 +356,7 @@ export default function App() {
               onSend={(question) => void ask(question)}
               onClear={() => { setChats((c) => ({ ...c, [scope]: [] })); setFocus(null) }}
               onCite={(turnId, index) => { showTurn(turnId); cite(index) }}
-              onInspect={(turnId) => { showTurn(turnId); setEvidenceTab('citations'); setFocus(null) }}
+              onInspect={(turnId) => { showTurn(turnId); setEvidenceTab('citations'); setFocus(null); showEvidence() }}
             />
           ) : needsRepo)}
         {tab === 'learning' &&
@@ -330,13 +380,16 @@ export default function App() {
         )}
       </main>
 
-      <EvidenceInspector
-        data={evidence}
-        source={answer ?? learned ?? diagnosed}
-        tab={evidenceTab}
-        onTab={setEvidenceTab}
-        focus={focus}
-      />
+      <Drawer side="right" label="Evidence Inspector" open={drawer === 'evidence'} onClose={() => setDrawer(null)}>
+        <EvidenceInspector
+          data={evidence}
+          source={answer ?? learned ?? diagnosed}
+          tab={evidenceTab}
+          onTab={setEvidenceTab}
+          focus={focus}
+          onClose={() => setDrawer(null)}
+        />
+      </Drawer>
 
       {modal === 'connect' && (
         <ConnectModal

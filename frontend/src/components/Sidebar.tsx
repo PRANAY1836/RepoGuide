@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Cpu, Database, KeyRound, Loader2, Moon, Plus, Sun, Terminal, Trash2 } from 'lucide-react'
 import type { Repo } from '../api/client'
 import { applyTheme, savedTheme } from '../lib/theme'
+import { DrawerClose } from './Drawer'
 
 export type RepoState = 'processed' | 'indexed' | 'lexical'
 const STATE_LABEL: Record<RepoState, string> = {
@@ -24,6 +25,7 @@ interface Props {
   onIndex: () => void
   onConnect: () => void
   onSettings: () => void
+  onClose: () => void
 }
 
 export default function Sidebar(props: Props) {
@@ -51,10 +53,13 @@ export default function Sidebar(props: Props) {
             </span>
             <span className="text-title-md tracking-tight">RepoGuide</span>
           </div>
-          <span role="status" className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-label-sm ${statusStyle.box}`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${statusStyle.dot}`} aria-hidden="true" />
-            {status}
-          </span>
+          <div className="flex items-center gap-gutter-sm">
+            <span role="status" className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-label-sm ${statusStyle.box}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${statusStyle.dot}`} aria-hidden="true" />
+              {status}
+            </span>
+            <DrawerClose label="Close repositories" onClick={props.onClose} className="lg:hidden" />
+          </div>
           {publicDemo && (
             <span
               title="No API key needed. AI requests are limited."

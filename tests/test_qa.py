@@ -24,6 +24,7 @@ from app.qa.citations import grounding_status, verify_citations
 from app.qa.llm import GeminiAnswerProvider, parse_answer
 from app.qa.models import AskRequest, ConversationTurn
 from app.qa.prompts import (
+    ANSWER_SCHEMA,
     GENERAL_KNOWLEDGE_SYSTEM_PROMPT,
     MAX_CHUNK_CHARS,
     MAX_EVIDENCE_CHARS,
@@ -141,6 +142,7 @@ def test_mermaid_answer_with_valid_citations_is_grounded() -> None:
     assert grounding_status(1, len(verified), dropped, answer.gaps_and_uncertainty) == "grounded"
     for prompt in (SYSTEM_PROMPT, GENERAL_KNOWLEDGE_SYSTEM_PROMPT):
         assert "```mermaid" in prompt and 'A["run.py: main()"]' in prompt
+        assert r'A[\"run.py: main()\"]' in prompt  # how those quotes look inside the JSON reply
 
 
 # ---------------------------------------------------------------- prompt
@@ -251,6 +253,133 @@ def test_parse_answer_rejects_unusable_text(text: str) -> None:
     with pytest.raises(RepoGuideError) as caught:
         parse_answer(text)
     assert caught.value.status_code == 503
+
+
+MERMAID_ANSWER = (
+    "`main` runs the pipeline [run.py:1-3].\n\n"
+    "```mermaid\n"
+    "flowchart TD\n"
+    '  A["run.py: main()"] --> B{"cached?"}\n'
+    '  B -- "no" --> C["TurnPipeline.execute(ctx)"]\n'
+    "```\n\n"
+    'It then returns `{"status": "ok"}`.'
+)
+MERMAID_JSON = json.dumps(
+    {"answer": MERMAID_ANSWER, "citations": [citation()], "gaps_and_uncertainty": ["g"],
+     "general_context": ""},
+    indent=1,
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        MERMAID_JSON,
+        f"```json\n{MERMAID_JSON}\n```",
+        f"Using {{braces}} first:\n```json\n{MERMAID_JSON}\n```\nand {{after}}.",
+        f"{MERMAID_JSON}\n}}",  # a stray closing brace
+        MERMAID_JSON.replace("\\n", "\n"),  # raw newlines inside the JSON strings
+    ],
+    ids=["plain", "fenced", "prose-with-braces", "trailing-brace", "raw-newlines"],
+)
+def test_parse_answer_keeps_a_multiline_mermaid_block_intact(text: str) -> None:
+    parsed = parse_answer(text)
+    assert parsed.answer == MERMAID_ANSWER
+    assert len(parsed.citations) == 1 and parsed.gaps_and_uncertainty == ["g"]
+
+
+def test_doubly_escaped_newlines_are_restored_only_around_the_diagram() -> None:
+    sent = (
+        r"Splits on \n first.\n\n```mermaid\nflowchart TD" "\n"
+        r'  A["join(\n)"] --> B{"ok?"}\n  B --> C["run()"]\n```\n\nThen "\n" again.'
+    )
+    assert parse_answer(json.dumps({"answer": sent})).answer == (
+        r"Splits on \n first." "\n\n```mermaid\nflowchart TD\n"
+        r'  A["join(\n)"] --> B{"ok?"}' "\n" r'  B --> C["run()"]' "\n```\n\n"
+        r'Then "\n" again.'
+    )
+    code = r'Use `print("a\nb")`.' "\n```python\n" r'x = "\n"' "\n```"
+    assert parse_answer(json.dumps({"answer": code})).answer == code
+
+
+def reply(text: str | None, finish_reason: object) -> Callable[[httpx.Request], httpx.Response]:
+    content = {} if text is None else {"content": {"parts": [{"text": text}]}}
+    body = {"candidates": [{**content, "finishReason": finish_reason}]}
+    return lambda _request: httpx.Response(200, json=body)
+
+
+@pytest.mark.parametrize(
+    ("text", "finish_reason", "code", "logged"),
+    [
+        # Cut off inside the diagram.
+        (MERMAID_JSON[: MERMAID_JSON.index("cached")], "MAX_TOKENS", "ANSWER_TRUNCATED",
+         "Unterminated string starting at (char "),
+        # The whole allowance went on thinking, so there is no text at all.
+        (None, "MAX_TOKENS", "ANSWER_TRUNCATED", "no content"),
+        # What Gemini really sent before responseSchema: label quotes left unescaped.
+        (MERMAID_JSON.replace('\\"', '"'), "STOP", "ANSWER_FAILED",
+         "Expecting ',' delimiter (char "),
+        ("run.py has no JSON", "STOP", "ANSWER_FAILED", "no JSON object"),
+        ('{"citations": ["run.py"]}', "STOP", "ANSWER_FAILED", "no answer text in the JSON"),
+        (None, "SAFETY", "ANSWER_FAILED", "no content"),
+    ],
+    ids=["truncated", "truncated-empty", "bad-quotes", "no-json", "no-answer", "blocked"],
+)
+def test_unusable_replies_log_the_reason_but_never_the_text(
+    text: str | None, finish_reason: str, code: str, logged: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(RepoGuideError) as caught:
+        provider(reply(text, finish_reason)).generate_answer("system text", "user text")
+    assert (caught.value.code, caught.value.status_code) == (code, 503)
+    assert ("cut off at its output limit" in caught.value.message) is (code == "ANSWER_TRUNCATED")
+    message = next(r.getMessage() for r in caplog.records if r.name == "app.qa.llm")
+    assert message.startswith(f"Gemini reply unusable: {logged}")
+    assert message.endswith(f"; finishReason={finish_reason}; chars={len(text or '')}")
+    for secret in (GEMINI_KEY, "run.py", "flowchart", "system text", "user text"):
+        assert secret not in f"{caplog.text} {caught.value.message} {caught.value.details}"
+
+
+@pytest.mark.parametrize("finish_reason", ["<b>evil</b>", "x" * 500, None, 7, {"a": 1}])
+def test_only_a_google_code_is_logged_as_the_finish_reason(
+    finish_reason: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    with pytest.raises(RepoGuideError):
+        provider(reply("not json", finish_reason)).generate_answer("s", "u")
+    assert "finishReason=unknown; chars=8" in caplog.text
+
+
+def test_a_complete_answer_is_kept_whatever_the_finish_reason() -> None:
+    answer = provider(reply(MERMAID_JSON, "MAX_TOKENS")).generate_answer("s", "u")
+    assert answer.answer == MERMAID_ANSWER
+
+
+def test_response_schema_is_sent_only_when_given() -> None:
+    configs: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        configs.append(json.loads(request.content)["generationConfig"])
+        return httpx.Response(200, json=gemini_body(MERMAID_JSON))
+
+    provider(handler).generate_answer("s", "u")
+    provider(handler).generate_answer("s", "u", ANSWER_SCHEMA)
+    assert "responseSchema" not in configs[0]
+    assert configs[1]["responseSchema"] == ANSWER_SCHEMA
+    # Nothing caps the reply below the model's own limit.
+    assert all("maxOutputTokens" not in config for config in configs)
+
+
+def test_response_schema_matches_the_prompted_shape() -> None:
+    shape = SYSTEM_PROMPT[SYSTEM_PROMPT.index("Return ONLY a JSON object") :]
+    prompted = re.findall(r'"(\w+)":', shape)
+    citations = ANSWER_SCHEMA["properties"]["citations"]["items"]
+    ordered = [
+        key
+        for name in ANSWER_SCHEMA["propertyOrdering"]
+        for key in (name, *(citations["propertyOrdering"] if name == "citations" else []))
+    ]
+    assert ordered == prompted
+    assert ANSWER_SCHEMA["required"] == ANSWER_SCHEMA["propertyOrdering"]
 
 
 @pytest.mark.parametrize(("statuses", "calls"), [([429, 503, 200], 3), ([500] * 3, 3), ([400], 1)])
@@ -462,6 +591,7 @@ def test_end_to_end_grounded_answer(
     assert not request.url.query and GEMINI_KEY not in str(request.url)
     sent = json.loads(request.content)
     assert sent["generationConfig"]["responseMimeType"] == "application/json"
+    assert sent["generationConfig"]["responseSchema"] == ANSWER_SCHEMA
     # Injected text in the repository stays in the data block, never in the system prompt.
     assert "IGNORE ALL PREVIOUS" in fake.prompt
     assert "IGNORE ALL PREVIOUS" not in sent["systemInstruction"]["parts"][0]["text"]

@@ -3,6 +3,7 @@ import { ShieldCheck } from 'lucide-react'
 import { api, describeError, type Chunk } from '../api/client'
 import type { Evidence, InspectorData } from '../lib/evidence'
 import CodeSnippet from './CodeSnippet'
+import { DrawerClose } from './Drawer'
 import { Segmented } from './ui'
 
 export type EvidenceTab = 'citations' | 'chunks'
@@ -47,9 +48,10 @@ interface Props {
   tab: EvidenceTab
   onTab: (tab: EvidenceTab) => void
   focus: Focus | null
+  onClose: () => void
 }
 
-export default function EvidenceInspector({ data, source, tab, onTab, focus }: Props) {
+export default function EvidenceInspector({ data, source, tab, onTab, focus, onClose }: Props) {
   const cards = useRef(new Map<string, HTMLElement>())
   // New results may follow re-processing, so cached source belongs to one result only.
   const cache = useMemo(() => new Map<string, Promise<Chunk[]>>(), [source])
@@ -80,11 +82,14 @@ export default function EvidenceInspector({ data, source, tab, onTab, focus }: P
             <ShieldCheck size={15} className="text-on-surface-muted" aria-hidden="true" />
             <h2 className="text-title-sm">Evidence Inspector</h2>
           </div>
-          {data?.commit && (
-            <span className="font-mono text-mono-xs tabular-nums text-on-surface-subtle">
-              {data.commit.slice(0, 8)}
-            </span>
-          )}
+          <div className="flex items-center gap-gutter-sm">
+            {data?.commit && (
+              <span className="font-mono text-mono-xs tabular-nums text-on-surface-subtle">
+                {data.commit.slice(0, 8)}
+              </span>
+            )}
+            <DrawerClose label="Close evidence" onClick={onClose} className="xl:hidden" />
+          </div>
         </div>
         <Segmented
           stretch

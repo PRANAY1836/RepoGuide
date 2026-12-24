@@ -157,9 +157,9 @@ export default function LearningView({ repo, state, onGenerate, onCite, onAsk, a
                 <span className="text-label-sm uppercase text-on-surface-subtle">Suggested Next Questions</span>
                 <div className="flex flex-wrap gap-gutter-sm">
                   {result.suggested_next_questions.map((question, i) => (
-                    <button key={i} type="button" disabled={askDisabled} onClick={() => onAsk(question)} className="btn-secondary !justify-start py-gutter-sm text-left">
+                    <button key={i} type="button" disabled={askDisabled} onClick={() => onAsk(question)} className="btn-secondary max-w-full !justify-start py-gutter-sm text-left">
                       <ArrowRight size={12} className="shrink-0 text-on-primary-tint" aria-hidden="true" />
-                      <span className="break-words">{question}</span>
+                      <span className="min-w-0 break-words">{question}</span>
                     </button>
                   ))}
                 </div>
