@@ -5,6 +5,7 @@
 import type { ReactNode } from 'react'
 import type { VerifiedCitation } from '../api/client'
 import { CitationPill } from './ui'
+import MermaidDiagram from './MermaidDiagram'
 
 interface Props {
   text: string
@@ -17,6 +18,7 @@ const INLINE =
 const REFERENCE = /^\[?([\w./-]+\.\w+)(?::| · )L?(\d+)(?:\s?[-–]\s?L?(\d+))?\]?$/
 const ITEM = /^\s*(?:([-*])|(\d+)\.)\s+(.*)$/
 const FENCE = /^\s*```/
+const MERMAID_FENCE = /^\s*```\s*mermaid\s*$/i
 const HEADING = /^#{1,6}\s/
 
 /** The verified citation a `path:start-end` mention overlaps, or -1. */
@@ -69,14 +71,17 @@ export default function RichText({ text, citations = [], onCite }: Props) {
     if (!line.trim()) {
       i += 1
     } else if (FENCE.test(line)) {
+      const isMermaid = MERMAID_FENCE.test(line)
       const code: string[] = []
       for (i += 1; i < lines.length && !FENCE.test(lines[i]); i += 1) code.push(lines[i])
       i += 1
-      blocks.push(
+      blocks.push(isMermaid && code.some((l) => l.trim()) ? (
+        <MermaidDiagram key={key} source={code.join('\n')} />
+      ) : (
         <pre key={key} className="overflow-x-auto rounded-md border border-code-border bg-code-surface p-card-pad font-mono text-mono-sm">
           <code>{code.join('\n')}</code>
-        </pre>,
-      )
+        </pre>
+      ))
     } else if (HEADING.test(line)) {
       blocks.push(
         <h3 key={key} className="text-title-sm text-on-surface">

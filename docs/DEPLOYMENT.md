@@ -50,9 +50,43 @@ via the **Settings (key) icon at the bottom left** of the UI; the browser then s
 `X-API-Key` with every request. The key lives in session storage, so it is asked for again in
 each new browser tab or session.
 
+## Public demo mode
+`PUBLIC_DEMO_MODE=true` lets visitors use the app without `X-API-Key`. It is off by default and
+is the only way to start in production with an empty `INGEST_API_KEY`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PUBLIC_DEMO_MODE` | `false` | turns the mode on |
+| `DEMO_LLM_DAILY_LIMIT` | `100` | AI requests per UTC day, everyone together |
+| `DEMO_LLM_HOURLY_LIMIT` | `15` | AI requests per client address in any 60 minutes |
+
+- Over a limit the API answers `429` with `DEMO_DAILY_LIMIT_REACHED` or
+  `DEMO_HOURLY_LIMIT_REACHED`. `/index`, `/search` (except lexical), `/ask`, `/learn`,
+  `/diagnose` and `/api/v1/diagnose` count, with or without a key. `INGEST_RATE_LIMIT` and
+  `REPO_RATE_LIMIT` still apply.
+- The limits count requests, not Gemini calls. One request can make several calls (indexing a
+  large repository makes many), so also set a quota or budget on the Gemini key itself.
+- The counters live in `/app/data/ingest_limits.db`. Without a persistent disk they reset on
+  every deploy or restart.
+- These routes answer `403` without a valid `INGEST_API_KEY`, and to everyone when none is
+  configured: `DELETE /api/v1/repos/{repo_id}`, `GET /api/v1/investigations*`,
+  `POST /api/v1/graph/entity`, `POST /api/v1/graph/edge` and `GET /api/v1/github/diff`. Set a key
+  if you want to delete repositories yourself.
+- `GITHUB_TOKEN` is never used for visitors: ingest reaches GitHub anonymously, so only public
+  repositories work and GitHub's lower anonymous rate limit applies. Requests with a valid
+  `INGEST_API_KEY` still use the token.
+- **Everything else is open.** Visitors can read every stored repository, including private ones
+  you ingested, and add their own up to `INGEST_MAX_SNAPSHOTS`. Use a separate deployment that
+  holds only data you are happy to publish.
+- Behind a reverse proxy, uvicorn sees the proxy's address, so all visitors share one hourly
+  allowance. Set `FORWARDED_ALLOW_IPS` to the proxy's address or network so that it reads
+  `X-Forwarded-For`. The value `*` also works, but lets a client fake its address; the daily
+  limit still holds.
+
 ## Production requirements
 - Deployed environments **must** set `APP_ENV=production` and a non-empty `INGEST_API_KEY`.
-  The application refuses to start in production with an empty or whitespace-only key.
+  The application refuses to start in production with an empty or whitespace-only key, unless
+  [public demo mode](#public-demo-mode) is on.
 - These routes require the key in the `X-API-Key` header:
   - `/api/v1/repos/*`
   - `/api/v1/github/diff`

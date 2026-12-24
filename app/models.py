@@ -190,6 +190,7 @@ class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
     service: str = "repoguide"
     version: str = "0.2.0"
+    public_demo_mode: bool = False
 
 
 class ReadinessResponse(BaseModel):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from app.agent.workflow import run_agentic_investigation
 from app.config import Settings, get_settings
 from app.diagnosis import diagnose_full
+from app.gemini_errors import key_fingerprint
 from app.errors import (
     RepoGuideError,
     PayloadTooLargeError,
@@ -58,6 +60,7 @@ from app.qa.learning import learn_repository
 from app.qa.llm import GeminiAnswerProvider
 from app.qa.models import AskRequest, AskResponse, LearnResponse
 from app.qa.service import ask_repository
+from app.security.demo_quota import DemoQuota
 from app.security.rate_limiter import SQLiteRateLimiter
 from app.storage import InvestigationStore
 
@@ -70,12 +73,30 @@ RESERVED_PREFIXES = frozenset(
 def create_app(settings_override: Settings | None = None) -> FastAPI:
     """Create and configure the RepoGuide FastAPI application."""
     settings = settings_override or get_settings()
-    if settings.APP_ENV == "production" and not settings.INGEST_API_KEY.strip():
+    if (
+        settings.APP_ENV == "production"
+        and not settings.INGEST_API_KEY.strip()
+        and not settings.PUBLIC_DEMO_MODE
+    ):
         raise RuntimeError(
             "INGEST_API_KEY must be set to a non-empty value when APP_ENV=production; "
-            "refusing to start with unauthenticated repository endpoints."
+            "refusing to start with unauthenticated repository endpoints. "
+            "(PUBLIC_DEMO_MODE=true opens them on purpose, with demo limits.)"
         )
     configure_logging(settings.LOG_LEVEL)
+    # Lets an operator confirm which key a deployment loaded without the key being logged.
+    logging.getLogger(__name__).info(
+        "GEMINI_API_KEY %s; GEMINI_MODEL=%s",
+        key_fingerprint(settings.GEMINI_API_KEY),
+        settings.GEMINI_MODEL,
+    )
+    if settings.PUBLIC_DEMO_MODE:
+        logging.getLogger(__name__).warning(
+            "PUBLIC_DEMO_MODE is on: repository routes need no API key. AI requests are capped "
+            "at %d per UTC day and %d per client per hour.",
+            settings.DEMO_LLM_DAILY_LIMIT,
+            settings.DEMO_LLM_HOURLY_LIMIT,
+        )
     settings.DATA_DIR.mkdir(parents=True, exist_ok=True)
     store = InvestigationStore(settings.SQLITE_DB_PATH)
     graph_store = GraphStore(settings.DATA_DIR / "graph.db")
@@ -95,6 +116,12 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         window_seconds=900,
     )
 
+    demo_quota = DemoQuota(
+        settings.DATA_DIR / "ingest_limits.db",
+        hourly_per_client=settings.DEMO_LLM_HOURLY_LIMIT,
+        daily_total=settings.DEMO_LLM_DAILY_LIMIT,
+    )
+
     upload_limits = IngestLimits()
 
     def key_is_valid(supplied: str) -> bool:
@@ -103,12 +130,56 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             return True
         return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
 
+    def access_allowed(supplied: str) -> bool:
+        return settings.PUBLIC_DEMO_MODE or key_is_valid(supplied)
+
     def require_repo_access(request: Request) -> None:
-        """Require ``X-API-Key`` on repository endpoints when INGEST_API_KEY is configured."""
-        if not key_is_valid(request.headers.get("X-API-Key", "")):
+        """Require ``X-API-Key`` when INGEST_API_KEY is configured, except in the public demo."""
+        if not access_allowed(request.headers.get("X-API-Key", "")):
             raise HTTPException(status_code=401, detail="Missing or invalid X-API-Key.")
 
     repo_access = [Depends(require_repo_access)]
+
+    def is_demo_visitor(request: Request) -> bool:
+        """In demo mode, anyone without the configured key; with none configured, everyone."""
+        return settings.PUBLIC_DEMO_MODE and not (
+            settings.INGEST_API_KEY.strip()
+            and key_is_valid(request.headers.get("X-API-Key", ""))
+        )
+
+    def refuse_demo_visitors(request: Request) -> None:
+        if is_demo_visitor(request):
+            raise HTTPException(
+                status_code=403,
+                detail="This route needs the operator's X-API-Key in public demo mode.",
+            )
+
+    # For routes that destroy or write shared data, expose other people's logs, or use
+    # GITHUB_TOKEN: they stay closed to demo visitors, even when no key is configured.
+    operator_access = [*repo_access, Depends(refuse_demo_visitors)]
+
+    def spend_demo_quota(request: Request) -> None:
+        """Count one Gemini-backed request in demo mode; 429 once a cap is reached.
+
+        Routes call this after their own validation, so a 404 or 422 uses no allowance.
+        """
+        if not settings.PUBLIC_DEMO_MODE:
+            return
+        refused = demo_quota.spend(request.client.host if request.client else "unknown")
+        if refused == "daily":
+            raise RepoGuideError(
+                f"The public demo has used all {settings.DEMO_LLM_DAILY_LIMIT} of today's AI "
+                "requests. The limit resets at 00:00 UTC.",
+                code="DEMO_DAILY_LIMIT_REACHED",
+                status_code=429,
+            )
+        if refused == "hourly":
+            raise RepoGuideError(
+                f"The public demo allows {settings.DEMO_LLM_HOURLY_LIMIT} AI requests per "
+                "visitor per hour. Please try again later.",
+                code="DEMO_HOURLY_LIMIT_REACHED",
+                status_code=429,
+            )
 
     def limit_repo_work(request: Request) -> None:
         """One allowance per client for the routes that cost CPU time or model quota."""
@@ -141,7 +212,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     app.add_middleware(
         UploadGuardMiddleware,
         max_body_bytes=upload_limits.max_zip_bytes + MULTIPART_OVERHEAD_BYTES,
-        authorized=key_is_valid,
+        authorized=access_allowed,
         within_rate_limit=lambda host: ingest_limiter.check_rate_limit(f"ingest:{host}")[0],
     )
 
@@ -190,7 +261,12 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:
-        return HealthResponse(status="ok", service="repoguide", version=app.version)
+        return HealthResponse(
+            status="ok",
+            service="repoguide",
+            version=app.version,
+            public_demo_mode=settings.PUBLIC_DEMO_MODE,
+        )
 
     @app.get("/ready", response_model=ReadinessResponse, tags=["system"])
     def readiness_check() -> ReadinessResponse:
@@ -223,13 +299,14 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         tags=["diagnosis"],
         dependencies=repo_access,
     )
-    def diagnose_endpoint(request: DiagnoseRequest) -> DiagnoseResponse:
+    def diagnose_endpoint(request: DiagnoseRequest, http_request: Request) -> DiagnoseResponse:
         raw_log = request.log or request.log_text or ""
         encoded_len = len(raw_log.encode("utf-8"))
         if encoded_len > settings.MAX_UPLOAD_BYTES:
             raise PayloadTooLargeError(
                 max_bytes=settings.MAX_UPLOAD_BYTES, actual_bytes=encoded_len
             )
+        spend_demo_quota(http_request)
         result = diagnose_full(request, settings=settings)
         return store.save_investigation(result)
 
@@ -270,7 +347,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             "retrieved_chunks": [c.model_dump() for c in state.retrieved_chunks],
         }
 
-    @app.get("/api/v1/github/diff", tags=["github"], dependencies=repo_access)
+    @app.get("/api/v1/github/diff", tags=["github"], dependencies=operator_access)
     def get_github_diff(repo: str, commit: str, http_request: Request) -> dict[str, str]:
         client_host = http_request.client.host if http_request.client else "unknown"
         allowed, _remaining = ingest_limiter.check_rate_limit(f"diff:{client_host}")
@@ -305,7 +382,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             request.repository,
             request.ref,
             store=repo_store,
-            token=settings.GITHUB_TOKEN,
+            # Demo visitors reach GitHub anonymously, so they can only ingest public repositories.
+            token=None if is_demo_visitor(http_request) else settings.GITHUB_TOKEN,
             max_snapshots=settings.INGEST_MAX_SNAPSHOTS,
         )
 
@@ -339,7 +417,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             "skipped": repo_store.list_skipped(repo_id),
         }
 
-    @app.delete("/api/v1/repos/{repo_id}", tags=["repos"], dependencies=repo_access)
+    @app.delete("/api/v1/repos/{repo_id}", tags=["repos"], dependencies=operator_access)
     def delete_repo_endpoint(repo_id: int) -> dict[str, object]:
         if not repo_store.delete_repo(repo_id):
             raise HTTPException(status_code=404, detail="Repository not found.")
@@ -397,8 +475,9 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         tags=["search"],
         dependencies=limited_repo_access,
     )
-    def index_repo_endpoint(repo_id: int) -> IndexSummary:
+    def index_repo_endpoint(repo_id: int, http_request: Request) -> IndexSummary:
         require_repo(repo_id)
+        spend_demo_quota(http_request)
         return index_repository(
             repo_id,
             get_embedding_provider(settings),
@@ -412,10 +491,14 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         tags=["search"],
         dependencies=limited_repo_access,  # semantic search spends embedding quota
     )
-    def search_repo_endpoint(repo_id: int, request: SearchRequest) -> SearchResponse:
+    def search_repo_endpoint(
+        repo_id: int, request: SearchRequest, http_request: Request
+    ) -> SearchResponse:
         require_repo(repo_id)
         # Lexical search must work with no embedding provider configured at all.
         provider = None if request.mode == "lexical" else get_embedding_provider(settings)
+        if provider is not None:  # the query is embedded by Gemini
+            spend_demo_quota(http_request)
         return search_repository(
             repo_id,
             **request.model_dump(),
@@ -430,8 +513,11 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         tags=["qa"],
         dependencies=limited_repo_access,
     )
-    def ask_repo_endpoint(repo_id: int, request: AskRequest) -> AskResponse:
+    def ask_repo_endpoint(
+        repo_id: int, request: AskRequest, http_request: Request
+    ) -> AskResponse:
         require_repo(repo_id)
+        spend_demo_quota(http_request)
         lexical = request.search_mode == "lexical"
         return ask_repository(
             repo_id,
@@ -448,8 +534,9 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         tags=["qa"],
         dependencies=limited_repo_access,
     )
-    def learn_repo_endpoint(repo_id: int) -> LearnResponse:
+    def learn_repo_endpoint(repo_id: int, http_request: Request) -> LearnResponse:
         require_repo(repo_id)
+        spend_demo_quota(http_request)
         return learn_repository(
             repo_id,
             repo_store=repo_store,
@@ -458,12 +545,12 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             answer_provider=GeminiAnswerProvider(settings.GEMINI_API_KEY, settings.GEMINI_MODEL),
         )
 
-    @app.post("/api/v1/graph/entity", tags=["graph"], dependencies=repo_access)
+    @app.post("/api/v1/graph/entity", tags=["graph"], dependencies=operator_access)
     def add_graph_entity_endpoint(entity: GraphEntity) -> dict[str, str]:
         graph_store.add_entity(entity)
         return {"status": "success", "entity_id": entity.id}
 
-    @app.post("/api/v1/graph/edge", tags=["graph"], dependencies=repo_access)
+    @app.post("/api/v1/graph/edge", tags=["graph"], dependencies=operator_access)
     def add_graph_edge_endpoint(edge: GraphEdge) -> dict[str, str]:
         graph_store.add_edge(edge)
         return {"status": "success"}
@@ -477,7 +564,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         traversal = graph_store.multi_hop_query(entity_id, max_hops=max_hops)
         return {"start_entity_id": entity_id, "max_hops": max_hops, "traversal": traversal}
 
-    @app.get("/api/v1/investigations", tags=["history"], dependencies=repo_access)
+    @app.get("/api/v1/investigations", tags=["history"], dependencies=operator_access)
     def list_investigations(limit: int = 20) -> dict[str, object]:
         return {"items": store.list_investigations(limit=min(limit, 100))}
 
@@ -485,7 +572,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         "/api/v1/investigations/{investigation_id}",
         response_model=DiagnoseResponse,
         tags=["history"],
-        dependencies=repo_access,
+        dependencies=operator_access,
     )
     def get_investigation(investigation_id: str) -> DiagnoseResponse:
         found = store.get_investigation(investigation_id)

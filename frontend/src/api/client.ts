@@ -4,7 +4,13 @@ export type SearchMode = 'hybrid' | 'lexical' | 'semantic'
 /** 'general_knowledge': nothing in the repository was verified; the reply is general_context only. */
 export type GroundingStatus = 'grounded' | 'partially_grounded' | 'insufficient_evidence' | 'general_knowledge'
 
-export interface Health { status: 'ok'; service: string; version: string }
+export interface Health {
+  status: 'ok'
+  service: string
+  version: string
+  /** Visitors may use the app without an API key, within the backend's demo limits. */
+  public_demo_mode?: boolean
+}
 
 export interface Repo {
   repo_id: number

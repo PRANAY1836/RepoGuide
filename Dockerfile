@@ -30,7 +30,8 @@ COPY eval/ ./eval/
 # FastAPI serves this at "/" (see FRONTEND_DIST_DIR in app/config.py).
 COPY --from=frontend-builder /build/frontend/dist ./frontend/dist
 
-# Production by default: the app refuses to start unless INGEST_API_KEY is supplied.
+# Production by default: the app refuses to start unless INGEST_API_KEY is supplied
+# (or PUBLIC_DEMO_MODE=true, see docs/DEPLOYMENT.md).
 ENV APP_ENV=production
 
 # Run unprivileged; only the SQLite data directory needs to be writable.

@@ -31,6 +31,7 @@ function without<T>(record: Record<number, T>, id: number): Record<number, T> {
 
 export default function App() {
   const [online, setOnline] = useState<boolean | null>(null)
+  const [publicDemo, setPublicDemo] = useState(false)
   const [repos, setRepos] = useState<Repo[]>([])
   const [reposError, setReposError] = useState<string | null>(null)
   const [activeId, setActiveId] = useState<number | null>(null)
@@ -74,16 +75,22 @@ export default function App() {
       )
     } catch (error) {
       // Never keep showing a list the current key may not read.
-      if (error instanceof ApiError && error.status === 401) setRepos([])
-      setReposError(describeError(error))
+      const unauthorized = error instanceof ApiError && error.status === 401
+      if (unauthorized) setRepos([])
+      // Demo visitors have no key to fix, so they are never told that it is missing.
+      setReposError(unauthorized && publicDemo ? null : describeError(error))
     }
-  }, [])
+  }, [publicDemo])
 
   useEffect(() => {
     let live = true
     const check = () =>
       api.health().then(
-        () => live && setOnline(true),
+        (health) => {
+          if (!live) return
+          setPublicDemo(health.public_demo_mode === true)
+          setOnline(true)
+        },
         () => live && setOnline(false),
       )
     void check()
@@ -94,7 +101,7 @@ export default function App() {
     }
   }, [])
 
-  // Also reloads the list when the backend comes back.
+  // Also reloads the list when the backend comes back or its demo mode changes.
   useEffect(() => {
     if (online !== null) void refreshRepos()
   }, [online, refreshRepos])
@@ -244,6 +251,7 @@ export default function App() {
     <div className="grid h-full min-w-[1100px] grid-cols-[260px_minmax(0,1fr)_380px] grid-rows-[minmax(0,1fr)]">
       <Sidebar
         online={online}
+        publicDemo={publicDemo}
         repos={repos}
         reposError={reposError}
         activeId={activeId}

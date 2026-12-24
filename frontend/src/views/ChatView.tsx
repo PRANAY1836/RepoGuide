@@ -32,13 +32,19 @@ function Toggle({ label, title, on, onChange }: { label: string; title: string; 
 }
 
 /** Model-written background that is not from the repository; rendered as plain, escaped text. */
+/** Plain escaped text; only a fenced mermaid block switches to RichText (no citation pills). */
+function GeneralText({ text, className }: { text: string; className: string }) {
+  if (/^\s*```\s*mermaid\s*$/im.test(text)) return <RichText text={text} />
+  return <p className={`whitespace-pre-wrap break-words ${className} text-on-surface-panel`}>{text}</p>
+}
+
 function GeneralContext({ text }: { text: string }) {
   return (
     <section aria-label="General technical context" className="flex items-start gap-gutter-md rounded-md border border-dashed border-outline bg-surface-panel p-gutter-md">
       <BookOpen size={16} className="mt-0.5 shrink-0 text-on-surface-subtle" aria-hidden="true" />
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-label-md text-on-surface-muted">General Technical Context (Outside Repository)</span>
-        <p className="whitespace-pre-wrap break-words text-body-sm text-on-surface-panel">{text}</p>
+        <GeneralText text={text} className="text-body-sm" />
         <span className="text-label-sm text-on-surface-subtle">
           General knowledge from the model. Not verified against this repository and carries no citations.
         </span>
@@ -88,7 +94,7 @@ function Answer({
       </div>
       {generalOnly ? (
         <div className="flex flex-col gap-gutter-sm">
-          <p className="whitespace-pre-wrap break-words text-body-md text-on-surface-panel">{general}</p>
+          <GeneralText text={general} className="text-body-md" />
           <p className="flex items-start gap-1.5 text-label-sm text-on-surface-subtle">
             <BookOpen size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
             From general technical knowledge outside this repository. Not verified against its code, so no repository citations apply.

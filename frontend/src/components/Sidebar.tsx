@@ -12,6 +12,7 @@ const STATE_LABEL: Record<RepoState, string> = {
 
 interface Props {
   online: boolean | null
+  publicDemo: boolean
   repos: Repo[]
   reposError: string | null
   activeId: number | null
@@ -26,7 +27,7 @@ interface Props {
 }
 
 export default function Sidebar(props: Props) {
-  const { online, repos, activeId, states, busy } = props
+  const { online, publicDemo, repos, activeId, states, busy } = props
   const [confirming, setConfirming] = useState<number | null>(null)
   const [theme, setTheme] = useState(savedTheme)
   const otherTheme = theme === 'light' ? 'dark' : 'light'
@@ -43,7 +44,7 @@ export default function Sidebar(props: Props) {
   return (
     <aside className="flex min-h-0 min-w-0 flex-col justify-between border-r border-outline bg-surface-panel">
       <div className="flex min-h-0 flex-col gap-gutter-lg p-panel-pad">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-gutter-xs">
           <div className="flex items-center gap-gutter-sm">
             <span className="inline-flex h-6 w-6 items-center justify-center rounded-xs border border-outline bg-surface-card">
               <Terminal size={13} className="text-on-primary-tint" aria-hidden="true" />
@@ -54,6 +55,14 @@ export default function Sidebar(props: Props) {
             <span className={`h-1.5 w-1.5 rounded-full ${statusStyle.dot}`} aria-hidden="true" />
             {status}
           </span>
+          {publicDemo && (
+            <span
+              title="No API key needed. AI requests are limited."
+              className="ml-auto inline-flex items-center rounded-full border border-outline bg-surface-card px-2 py-0.5 text-label-sm text-on-surface-muted"
+            >
+              Public Demo Mode
+            </span>
+          )}
         </div>
 
         <button type="button" onClick={props.onConnect} className="btn-primary w-full shrink-0 py-gutter-sm">

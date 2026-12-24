@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     # Shared by process, index, search, ask and learn: calls per client per 15 minutes.
     REPO_RATE_LIMIT: int = Field(default=60, ge=1, le=10000)
 
+    # Opt-in: repository routes answer without X-API-Key, within the two caps below. It is the
+    # only way to start in production with an empty INGEST_API_KEY.
+    PUBLIC_DEMO_MODE: bool = False
+    DEMO_LLM_DAILY_LIMIT: int = Field(default=100, ge=1, le=100_000)  # everyone, per UTC day
+    DEMO_LLM_HOURLY_LIMIT: int = Field(default=15, ge=1, le=10_000)  # per client, per hour
+
     DATA_DIR: Path = Path("./data")
     SQLITE_DB_PATH: Path = Path("./data/repoguide.db")
     # Served at "/" when it contains index.html (the single-URL deployment); ignored otherwise.
@@ -102,7 +108,8 @@ class Settings(BaseSettings):
                 "gemini_api_configured": self.gemini_configured,
                 "gemini_model": self.GEMINI_MODEL,
                 "github_token_configured": self.github_configured,
-                "ingest_auth_required": bool(self.INGEST_API_KEY.strip()),
+                "ingest_auth_required": bool(self.INGEST_API_KEY.strip())
+                and not self.PUBLIC_DEMO_MODE,
                 "graph_backend": "neo4j" if self.neo4j_configured else "networkx_sqlite_local",
             },
         }

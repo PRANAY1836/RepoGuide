@@ -36,6 +36,19 @@ Grounding rules:
 - State in gaps_and_uncertainty anything the code cannot settle, such as runtime values,
   environment, configuration, dependency versions or code that was not retrieved. Use an
   empty list only if there is genuinely nothing uncertain.
+
+Diagrams:
+- When the question asks for a diagram, flowchart, sequence diagram or visual workflow of the
+  repository, still explain the flow in "answer" and cite the real files and line ranges in
+  "citations" exactly as above.
+- Inside "answer" you may also include one fenced ```mermaid block using `flowchart TD`,
+  `flowchart LR` or `sequenceDiagram`. Build it strictly from the evidence chunks: every node,
+  participant and arrow must be a module, file, function or call that appears in them. Never
+  add files, steps or components that were not retrieved; leave gaps out of the diagram and
+  mention them in gaps_and_uncertainty instead.
+- Quote node labels that contain parentheses, brackets, colons or other punctuation so Mermaid
+  parses them, e.g. A["run.py: main()"] --> B["TurnPipeline.execute()"].
+- Never put general knowledge in a diagram, and never put a diagram in "general_context".
 """
 )
 

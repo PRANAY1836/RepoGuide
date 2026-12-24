@@ -81,7 +81,11 @@ Tests:
 
 ## API
 
-"Key" means the `X-API-Key` header is required when `INGEST_API_KEY` is set.
+"Key" means the `X-API-Key` header is required when `INGEST_API_KEY` is set. With
+`PUBLIC_DEMO_MODE=true` only `GET /api/v1/github/diff`, `DELETE /api/v1/repos/{repo_id}`,
+`GET /api/v1/investigations*` and `POST /api/v1/graph/*` still need it, and `/index`, `/search`
+(except lexical), `/ask`, `/learn` and the diagnosis routes also count against the demo limits:
+see [Public demo mode](docs/DEPLOYMENT.md#public-demo-mode).
 
 | Method and path | Key | Rate limit |
 |---|---|---|
@@ -102,7 +106,7 @@ Limits are per client address per 15 minutes. `REPO_RATE_LIMIT` (default 60) is 
 shared by the five routes. Behind a proxy, or behind the Streamlit server, all users share one
 address and therefore one allowance.
 
-**Before exposing the API publicly:** set `INGEST_API_KEY`; every route that can spend Gemini
+**Before exposing the API publicly:** set `INGEST_API_KEY` (or opt in to public demo mode); every route that can spend Gemini
 quota or write data then needs it. The routes marked "no" key stay open (health, status, docs
 and the static UI). The diagnosis routes have no rate limit of their own beyond the key.
 

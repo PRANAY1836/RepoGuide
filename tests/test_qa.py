@@ -123,6 +123,26 @@ def test_grounding_status_rules() -> None:
     assert grounding_status(2, 1, 1, [], general=True) == "partially_grounded"
 
 
+def test_mermaid_answer_with_valid_citations_is_grounded() -> None:
+    answer = parse_answer(json.dumps({
+        "answer": (
+            "`verify` adds one and returns it [src/auth.py:11-12].\n\n"
+            "```mermaid\nflowchart TD\n"
+            '  A["src/auth.py: verify(a)"] --> B["value = a + 1"] --> C["return value"]\n'
+            "```"
+        ),
+        "citations": [citation()],
+        "gaps_and_uncertainty": [],
+        "general_context": "",
+    }))
+    assert "```mermaid" in answer.answer
+    verified, dropped = verify(*answer.citations)
+    assert dropped == 0 and len(verified) == 1
+    assert grounding_status(1, len(verified), dropped, answer.gaps_and_uncertainty) == "grounded"
+    for prompt in (SYSTEM_PROMPT, GENERAL_KNOWLEDGE_SYSTEM_PROMPT):
+        assert "```mermaid" in prompt and 'A["run.py: main()"]' in prompt
+
+
 # ---------------------------------------------------------------- prompt
 
 
@@ -323,12 +343,12 @@ def test_key_fingerprint_never_contains_the_key(key: str, expected: str) -> None
 
 
 def test_startup_logs_the_key_fingerprint(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    caplog.set_level(logging.INFO)
-    setup(tmp_path, process=False)
-    assert "GEMINI_API_KEY length=22 starts='fak'" in caplog.text
-    assert GEMINI_KEY not in caplog.text
+    setup(tmp_path, process=False)  # the app's logging writes to stdout
+    out = capsys.readouterr().out
+    assert "GEMINI_API_KEY length=22 starts='fak' sha256[:8]=" in out
+    assert "GEMINI_MODEL=gemini-test" in out and GEMINI_KEY not in out
 
 
 # ---------------------------------------------------------------- API end to end
