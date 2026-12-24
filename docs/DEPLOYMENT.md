@@ -59,6 +59,7 @@ is the only way to start in production with an empty `INGEST_API_KEY`.
 | `PUBLIC_DEMO_MODE` | `false` | turns the mode on |
 | `DEMO_LLM_DAILY_LIMIT` | `100` | AI requests per UTC day, everyone together |
 | `DEMO_LLM_HOURLY_LIMIT` | `15` | AI requests per client address in any 60 minutes |
+| `DEMO_USE_GITHUB_TOKEN` | `false` | visitors' GitHub ingests use `GITHUB_TOKEN` |
 
 - Over a limit the API answers `429` with `DEMO_DAILY_LIMIT_REACHED` or
   `DEMO_HOURLY_LIMIT_REACHED`. `/index`, `/search` (except lexical), `/ask`, `/learn`,
@@ -72,12 +73,14 @@ is the only way to start in production with an empty `INGEST_API_KEY`.
   configured: `DELETE /api/v1/repos/{repo_id}`, `GET /api/v1/investigations*`,
   `POST /api/v1/graph/entity`, `POST /api/v1/graph/edge` and `GET /api/v1/github/diff`. Set a key
   if you want to delete repositories yourself.
-- `GITHUB_TOKEN` is never used for visitors: ingest reaches GitHub anonymously, so only public
-  repositories work and GitHub's lower anonymous rate limit applies. Requests with a valid
-  `INGEST_API_KEY` still use the token.
+- GitHub ingest refuses private repositories with `403` (`PRIVATE_REPOSITORY`) before downloading
+  them, with or without a key. Visitors reach GitHub anonymously, at its lower rate limit, unless
+  `DEMO_USE_GITHUB_TOKEN=true`. With it on, use a token that can read public repositories only:
+  otherwise the `403` (instead of `404`) tells a visitor that a private repository exists.
 - **Everything else is open.** Visitors can read every stored repository, including private ones
-  you ingested, and add their own up to `INGEST_MAX_SNAPSHOTS`. Use a separate deployment that
-  holds only data you are happy to publish.
+  ingested before demo mode was on or uploaded as a ZIP, and add their own up to
+  `INGEST_MAX_SNAPSHOTS`. Use a separate deployment that holds only data you are happy to
+  publish.
 - Behind a reverse proxy, uvicorn sees the proxy's address, so all visitors share one hourly
   allowance. Set `FORWARDED_ALLOW_IPS` to the proxy's address or network so that it reads
   `X-Forwarded-For`. The value `*` also works, but lets a client fake its address; the daily

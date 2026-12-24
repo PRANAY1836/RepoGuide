@@ -204,15 +204,19 @@ def ingest_repository(
     limits: IngestLimits | None = None,
     fetch: Fetcher | None = None,
     max_snapshots: int | None = None,
+    public_only: bool = False,
 ) -> IngestSummary:
     """Validate the URL, fetch metadata and snapshot, filter files, and store the result.
 
     Safe to call repeatedly or concurrently: the same repository at the same commit is
     refreshed in place. ``max_snapshots`` caps how many snapshots the store may hold.
+    ``public_only`` refuses private GitHub repositories before anything is downloaded.
     """
     cfg = limits or IngestLimits()
     slug = parse_repository(repository)
-    fetcher = fetch or (lambda s, r, t, lim: fetch_repository(s, r, t, lim))
+    fetcher = fetch or (
+        partial(fetch_repository, public_only=True) if public_only else fetch_repository
+    )
     fetched = fetcher(slug, ref, token, cfg)
     try:
         files, skipped, duplicates = extract_files(fetched.archive, cfg)

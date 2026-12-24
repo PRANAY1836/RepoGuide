@@ -165,10 +165,12 @@ def fetch_repository(
     token: str | None,
     limits: IngestLimits,
     client: httpx.Client | None = None,
+    public_only: bool = False,
 ) -> FetchedRepo:
     """Fetch metadata, resolve ``ref`` to a commit SHA, and stream that snapshot's zip.
 
-    The returned archive is a spooled temp file the caller must close.
+    The returned archive is a spooled temp file the caller must close. ``public_only`` refuses
+    a repository right after the metadata request unless GitHub says that it is not private.
     """
     safe_ref = validate_ref(ref)
     owns_client = client is None
@@ -180,7 +182,15 @@ def fetch_repository(
             headers=_headers(token, "application/vnd.github+json"),
         )
         _raise_for_status(meta_resp, slug)
-        metadata = _parse_metadata(meta_resp.json(), slug)
+        payload = meta_resp.json()
+        metadata = _parse_metadata(payload, slug)
+        # Read from the payload, not metadata.is_private, which is False when the field is absent.
+        if public_only and payload.get("private") is not False:
+            raise IngestError(
+                "Private repositories cannot be ingested in public demo mode.",
+                code="PRIVATE_REPOSITORY",
+                status_code=403,
+            )
 
         sha_resp = http.get(
             f"{API_BASE}/repos/{slug}/commits/{quote(safe_ref, safe='/')}",

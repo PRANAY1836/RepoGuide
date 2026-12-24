@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     PUBLIC_DEMO_MODE: bool = False
     DEMO_LLM_DAILY_LIMIT: int = Field(default=100, ge=1, le=100_000)  # everyone, per UTC day
     DEMO_LLM_HOURLY_LIMIT: int = Field(default=15, ge=1, le=10_000)  # per client, per hour
+    # Lets demo visitors' ingests use GITHUB_TOKEN for its higher rate limit. Demo mode refuses
+    # private repositories either way.
+    DEMO_USE_GITHUB_TOKEN: bool = False
 
     DATA_DIR: Path = Path("./data")
     SQLITE_DB_PATH: Path = Path("./data/repoguide.db")

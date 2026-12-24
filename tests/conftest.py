@@ -26,6 +26,7 @@ os.environ.update(
         "GITHUB_TOKEN": "",
         "INGEST_API_KEY": "",
         "PUBLIC_DEMO_MODE": "false",
+        "DEMO_USE_GITHUB_TOKEN": "false",
         # A local `npm run build` must not change what the API tests see at "/".
         "FRONTEND_DIST_DIR": str(_TEST_DATA / "no-frontend-dist"),
     }

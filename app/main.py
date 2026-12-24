@@ -378,13 +378,15 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
                 code="INGEST_RATE_LIMITED",
                 status_code=429,
             )
+        use_token = settings.DEMO_USE_GITHUB_TOKEN or not is_demo_visitor(http_request)
         return ingest_repository(
             request.repository,
             request.ref,
             store=repo_store,
-            # Demo visitors reach GitHub anonymously, so they can only ingest public repositories.
-            token=None if is_demo_visitor(http_request) else settings.GITHUB_TOKEN,
+            token=settings.GITHUB_TOKEN if use_token else None,
             max_snapshots=settings.INGEST_MAX_SNAPSHOTS,
+            # Visitors can read every stored snapshot, so the key does not lift this in demo mode.
+            public_only=settings.PUBLIC_DEMO_MODE,
         )
 
     # Rate limiting for this route happens in UploadGuardMiddleware, before the body is read.
